@@ -14,10 +14,10 @@ project, not a product.
 | Path | Contents |
 |---|---|
 | `cmd/tutor/` | the HTTP service |
-| `cmd/eval/` | the eval runner (planned) |
+| `cmd/eval/` | the eval runner: retrieval only, the full service, or the chat model alone; prints a Markdown report |
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
 | `internal/server/` | HTTP handlers, input checks, error mapping |
-| `internal/eval/` | reads the question set and checks a retrieved chunk against a question's expected evidence |
+| `internal/eval/` | reads the question set, checks chunks and answers against it, and counts the results (hit rate, threshold sweep, summary) |
 | `eval/` | `questions.json`: 29 labelled questions (18 answerable, 2 injection tests, 5 near-miss, 4 off-topic); `injection.md`: a test document with injected instructions, indexed only by the eval |
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
 | `cmd/chunks/` | shows how the corpus is cut into chunks, no model needed |
@@ -34,6 +34,15 @@ bash scripts/setup-ollama.sh        # installs Ollama (Homebrew), starts it, pul
 bash scripts/fetch-corpus.sh        # fetches the Kubebuilder book sources into corpus/kubebuilder
 go run ./cmd/tutor                  # flags: -timeout (60s), -top-k (5), -min-score (0.70)
 curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
+```
+
+The eval needs the same two models and the corpus. `-mode retrieval` embeds only and takes about a
+minute; `-mode answer` also calls the chat model and takes minutes; `-mode baseline` asks the chat
+model with no passages. Flags: `-chunk-words`, `-top-k`, `-min-score`, `-only q03,q22`, `-raw file`.
+
+```
+go run ./cmd/eval -mode retrieval -chunk-words 300
+go run ./cmd/eval -mode answer -min-score 0.70
 ```
 
 The service listens on `127.0.0.1:8080` and talks to Ollama at `OLLAMA_HOST`, or the default local
