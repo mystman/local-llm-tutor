@@ -5,6 +5,9 @@
 # local scratch
 /.tmp/
 
+# embedding index built by cmd/search (generated data)
+/.cache/
+
 # corpus sources fetched by scripts/fetch-corpus.sh, not redistributed here
 /corpus/kubebuilder/
 

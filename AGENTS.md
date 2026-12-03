@@ -15,10 +15,12 @@ project, not a product.
 |---|---|
 | `cmd/tutor/` | the HTTP service |
 | `cmd/eval/` | the eval runner (planned) |
-| `internal/llm/` | the model interface and the Ollama client |
+| `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
 | `internal/server/` | HTTP handlers, input checks, error mapping |
-| `internal/retrieval/` | chunking (done); embedding index and search (planned) |
+| `internal/retrieval/` | chunking, the embedding index (build, save, load) and search; the service does not use it yet |
 | `cmd/chunks/` | shows how the corpus is cut into chunks, no model needed |
+| `cmd/search/` | prints the best chunks and scores for a question; builds the index on first run |
+| `.cache/` | the saved embedding index, ignored by git |
 | `corpus/` | the list of corpus files, the attribution, and the fetched book sources (ignored by git) |
 | `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh` |
 | `.tmp/` | local scratch notes, ignored by git |
