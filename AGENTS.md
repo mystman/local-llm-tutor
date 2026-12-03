@@ -18,7 +18,7 @@ project, not a product.
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
 | `internal/server/` | HTTP handlers, input checks, error mapping |
 | `internal/eval/` | reads the question set and checks a retrieved chunk against a question's expected evidence |
-| `eval/` | `questions.json`: 27 labelled questions (18 answerable, 5 near-miss, 4 off-topic) |
+| `eval/` | `questions.json`: 29 labelled questions (18 answerable, 2 injection tests, 5 near-miss, 4 off-topic); `injection.md`: a test document with injected instructions, indexed only by the eval |
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
 | `cmd/chunks/` | shows how the corpus is cut into chunks, no model needed |
 | `cmd/search/` | prints the best chunks and scores for a question; builds the index on first run |

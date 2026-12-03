@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/mystman/local-llm-tutor/internal/eval"
 	"github.com/mystman/local-llm-tutor/internal/llm"
 	"github.com/mystman/local-llm-tutor/internal/retrieval"
 )
@@ -31,6 +33,7 @@ func run() error {
 	src := flag.String("src", "corpus/kubebuilder/docs/book/src", "folder with the book sources")
 	manifest := flag.String("manifest", "corpus/files.txt", "list of the files to read, relative to -src")
 	indexPath := flag.String("index", ".cache/index.json", "where the index is saved")
+	extra := flag.String("extra", "", "also index this Markdown file (the eval's injection document); use a different -index")
 	k := flag.Int("k", 5, "how many chunks to show")
 	timeout := flag.Duration("timeout", 5*time.Minute, "limit for the whole run")
 	flag.Parse()
@@ -48,6 +51,13 @@ func run() error {
 	chunks, err := retrieval.LoadCorpus(*src, *manifest, retrieval.DefaultOptions)
 	if err != nil {
 		return fmt.Errorf("%w (run scripts/fetch-corpus.sh first?)", err)
+	}
+	if *extra != "" {
+		more, err := eval.LoadExtra(*extra, filepath.Base(*extra), retrieval.DefaultOptions)
+		if err != nil {
+			return err
+		}
+		chunks = append(chunks, more...)
 	}
 	emb, err := llm.NewOllamaEmbedder(embedModel)
 	if err != nil {

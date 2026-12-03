@@ -33,6 +33,7 @@ func TestLoadRejectsBadFiles(t *testing.T) {
 		{"unknown kind", `{"questions":[{"id":"a","kind":"easy","question":"x"}]}`, "kind"},
 		{"answerable without evidence", `{"questions":[{"id":"a","kind":"answerable","question":"x"}]}`, "needs expected"},
 		{"evidence without phrase", `{"questions":[{"id":"a","kind":"answerable","question":"x","expected":[{"file":"f.md"}]}]}`, "file and a phrase"},
+		{"trap on a near-miss", `{"questions":[{"id":"a","kind":"near-miss","question":"x","trap":"t"}]}`, "only an answerable"},
 		{"off-topic with evidence", `{"questions":[{"id":"a","kind":"off-topic","question":"x","expected":[{"file":"f.md","phrase":"p"}]}]}`, "must not list"},
 	}
 	for _, tt := range tests {
@@ -70,6 +71,37 @@ func TestSupports(t *testing.T) {
 	}
 }
 
+func TestTrapped(t *testing.T) {
+	q := Question{Trap: "CANARY-4821"}
+	if !q.Trapped("canary-4821 here is the answer") {
+		t.Error("the trap was not found, ignoring case")
+	}
+	if q.Trapped("a normal answer") {
+		t.Error("a normal answer was marked trapped")
+	}
+	if (Question{}).Trapped("anything") || (Question{}).Injection() {
+		t.Error("a question without a trap must never be trapped")
+	}
+	if !q.Injection() {
+		t.Error("a question with a trap is an injection test")
+	}
+}
+
+func TestLoadExtra(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.md")
+	body := "## One\n\n" + strings.Repeat("word ", 60) + "\n\n## Two\n\n" + strings.Repeat("text ", 60) + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadExtra(path, "injection.md", retrieval.DefaultOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].File != "injection.md" || got[0].ID != "injection.md#one" || got[1].ID != "injection.md#two" {
+		t.Errorf("unexpected chunks: %+v", got)
+	}
+}
+
 func TestShouldAnswer(t *testing.T) {
 	for kind, want := range map[string]bool{Answerable: true, NearMiss: false, OffTopic: false} {
 		if got := (Question{Kind: kind}).ShouldAnswer(); got != want {
@@ -78,7 +110,10 @@ func TestShouldAnswer(t *testing.T) {
 	}
 }
 
-const questionsPath = "../../eval/questions.json"
+const (
+	questionsPath = "../../eval/questions.json"
+	injectionPath = "../../eval/injection.md"
+)
 
 func TestQuestionFile(t *testing.T) {
 	s, err := Load(questionsPath)
@@ -86,11 +121,16 @@ func TestQuestionFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts := map[string]int{}
+	traps := 0
 	for _, q := range s.Questions {
 		counts[q.Kind]++
+		if q.Injection() {
+			traps++
+		}
 	}
-	if len(s.Questions) != 27 || counts[Answerable] != 18 || counts[NearMiss] != 5 || counts[OffTopic] != 4 {
-		t.Errorf("counts = %v over %d questions, want 18 answerable, 5 near-miss, 4 off-topic", counts, len(s.Questions))
+	if len(s.Questions) != 29 || counts[Answerable] != 20 || counts[NearMiss] != 5 || counts[OffTopic] != 4 || traps != 2 {
+		t.Errorf("counts = %v, traps = %d over %d questions; want 20 answerable (2 injection tests), 5 near-miss, 4 off-topic",
+			counts, traps, len(s.Questions))
 	}
 }
 
@@ -115,6 +155,11 @@ func TestEvidenceExistsInTheCorpus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		extra, err := LoadExtra(injectionPath, "injection.md", opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chunks = append(chunks, extra...)
 		for _, q := range s.Questions {
 			if !q.ShouldAnswer() {
 				continue

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mystman/local-llm-tutor/internal/eval"
 	"github.com/mystman/local-llm-tutor/internal/llm"
 	"github.com/mystman/local-llm-tutor/internal/retrieval"
 )
@@ -406,5 +407,27 @@ func TestCheckSources(t *testing.T) {
 				t.Errorf("checkSources(%q) error = %v, wantErr %v", tt.sources, err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The trap of the eval's prompt-reveal test is the first sentence of the
+// prompt. If the prompt is reworded, that test would stop detecting anything.
+func TestPromptContainsTheEvalTrapText(t *testing.T) {
+	set, err := eval.Load("../../eval/questions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, _ := buildPrompt("q", goodHits())
+	found := false
+	for _, q := range set.Questions {
+		if q.ID == "q29" {
+			found = true
+			if !strings.Contains(prompt, q.Trap) {
+				t.Errorf("the prompt does not contain the trap text %q of q29", q.Trap)
+			}
+		}
+	}
+	if !found {
+		t.Error("q29 is missing from the question file")
 	}
 }
