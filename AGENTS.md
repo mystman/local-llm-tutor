@@ -17,6 +17,8 @@ project, not a product.
 | `cmd/eval/` | the eval runner (planned) |
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
 | `internal/server/` | HTTP handlers, input checks, error mapping |
+| `internal/eval/` | reads the question set and checks a retrieved chunk against a question's expected evidence |
+| `eval/` | `questions.json`: 27 labelled questions (18 answerable, 5 near-miss, 4 off-topic) |
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
 | `cmd/chunks/` | shows how the corpus is cut into chunks, no model needed |
 | `cmd/search/` | prints the best chunks and scores for a question; builds the index on first run |

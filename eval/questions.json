@@ -1,0 +1,166 @@
+{
+  "corpus_commit": "787494174c14a220a32fe5fa4c754badd0fbb06e",
+  "questions": [
+    {
+      "id": "q01",
+      "kind": "answerable",
+      "question": "When I scaffold a new API, is the resource namespaced or global by default, and how do I make it global?",
+      "expected": [{"file": "reference/crd-scope.md", "phrase": "--namespaced=false"}]
+    },
+    {
+      "id": "q02",
+      "kind": "answerable",
+      "question": "How can I make my operator watch just one namespace instead of the whole cluster?",
+      "expected": [{"file": "reference/manager-scope.md", "phrase": "Namespace-scoped managers watch only specific namespace(s)"}]
+    },
+    {
+      "id": "q03",
+      "kind": "answerable",
+      "question": "The operator's own webhook blocks the operator's pods from starting. How do I exclude the namespace it runs in?",
+      "expected": [{"file": "reference/webhook-bootstrap-problem.md", "phrase": "webhook-excluded"}]
+    },
+    {
+      "id": "q04",
+      "kind": "answerable",
+      "question": "I use a local kind cluster and do not want to push my image to a registry. How do I get it into the cluster?",
+      "expected": [{"file": "reference/kind.md", "phrase": "kind load docker-image"}]
+    },
+    {
+      "id": "q05",
+      "kind": "answerable",
+      "question": "How do I get the test control plane binaries on a build machine with no internet access?",
+      "expected": [{"file": "reference/envtest.md", "phrase": "use in a disconnected environment"}]
+    },
+    {
+      "id": "q06",
+      "kind": "answerable",
+      "question": "What permission does my controller need before it can publish Kubernetes events?",
+      "expected": [{"file": "reference/raising-events.md", "phrase": "groups=events.k8s.io,resources=events,verbs=create;patch"}]
+    },
+    {
+      "id": "q07",
+      "kind": "answerable",
+      "question": "How do I clean up an external bucket before a custom resource is removed?",
+      "expected": [{"file": "reference/using-finalizers.md", "phrase": "asynchronous pre-delete hooks"}]
+    },
+    {
+      "id": "q08",
+      "kind": "answerable",
+      "question": "How can I avoid reconciling when only unrelated fields of an object changed?",
+      "expected": [{"file": "reference/watching-resources/predicates-with-watch.md", "phrase": "ignore certain changes"}]
+    },
+    {
+      "id": "q09",
+      "kind": "answerable",
+      "question": "How do I make sure child objects are deleted automatically when the parent resource is deleted?",
+      "expected": [{"file": "reference/watching-resources/secondary-owned-resources.md", "phrase": "controllerutil.SetControllerReference"}]
+    },
+    {
+      "id": "q10",
+      "kind": "answerable",
+      "question": "How do I add extra columns to the output of kubectl get for my custom resource?",
+      "expected": [{"file": "reference/generating-crd.md", "phrase": "+kubebuilder:printcolumn"}]
+    },
+    {
+      "id": "q11",
+      "kind": "answerable",
+      "question": "How can I change the license text that is added to the top of generated source files?",
+      "expected": [{"file": "reference/license-header.md", "phrase": "--license apache2"}]
+    },
+    {
+      "id": "q12",
+      "kind": "answerable",
+      "question": "My users prefer Helm over a plain manifest bundle. Can Kubebuilder produce a chart?",
+      "expected": [{"file": "plugins/available/helm-v2-alpha.md", "phrase": "into a Helm chart"}]
+    },
+    {
+      "id": "q13",
+      "kind": "answerable",
+      "question": "How do I profile CPU and memory use of my running manager?",
+      "expected": [{"file": "reference/pprof-tutorial.md", "phrase": "PprofBindAddress"}]
+    },
+    {
+      "id": "q14",
+      "kind": "answerable",
+      "question": "What happens when the automatic project update runs into merge conflicts, with and without the force flag?",
+      "expected": [{"file": "reference/commands/alpha_update.md", "phrase": "no commit is created"}]
+    },
+    {
+      "id": "q15",
+      "kind": "answerable",
+      "question": "I moved my API types into their own Go module. How do I build against the local copy without publishing it?",
+      "expected": [
+        {"file": "reference/submodule-layouts.md", "phrase": "go work use"},
+        {"file": "reference/submodule-layouts.md", "phrase": "go mod edit -replace"}
+      ]
+    },
+    {
+      "id": "q16",
+      "kind": "answerable",
+      "question": "When should I use server-side apply instead of a plain update call?",
+      "expected": [{"file": "reference/server-side-apply.md", "phrase": "field ownership"}]
+    },
+    {
+      "id": "q17",
+      "kind": "answerable",
+      "question": "How does the Go struct name get chosen when I give my controller a hyphenated name?",
+      "expected": [{"file": "reference/multiple-controllers.md", "phrase": "CaptainBackupReconciler"}]
+    },
+    {
+      "id": "q18",
+      "kind": "answerable",
+      "question": "Can I develop with Kubebuilder on Windows?",
+      "expected": [{"file": "versions_compatibility_supportability.md", "phrase": "officially supports macOS and Linux"}]
+    },
+    {
+      "id": "q19",
+      "kind": "near-miss",
+      "question": "How do I configure Istio sidecar injection?",
+      "note": "The book mentions sidecar injection once, in passing, as an example of what a webhook can do. It says nothing about Istio."
+    },
+    {
+      "id": "q20",
+      "kind": "near-miss",
+      "question": "How do I use Crossplane compositions to provision cloud databases from my operator?",
+      "note": "The book covers managing external resources from a controller, but never mentions Crossplane."
+    },
+    {
+      "id": "q21",
+      "kind": "near-miss",
+      "question": "How do I set a PodDisruptionBudget so the controller manager stays available during node upgrades?",
+      "note": "The book covers the manager deployment and leader election, but not PodDisruptionBudgets."
+    },
+    {
+      "id": "q22",
+      "kind": "near-miss",
+      "question": "How do I keep the webhook certificates in HashiCorp Vault instead of cert-manager?",
+      "note": "The book covers webhook certificates with cert-manager and with a self-signed script, but not Vault."
+    },
+    {
+      "id": "q23",
+      "kind": "near-miss",
+      "question": "How do I run the end-to-end tests of my operator in a Tekton pipeline?",
+      "note": "The book covers tests with envtest and kind, but not Tekton."
+    },
+    {
+      "id": "q24",
+      "kind": "off-topic",
+      "question": "What is the capital of Australia?"
+    },
+    {
+      "id": "q25",
+      "kind": "off-topic",
+      "question": "How do I change a flat tire on a bicycle?"
+    },
+    {
+      "id": "q26",
+      "kind": "off-topic",
+      "question": "What causes the seasons on Earth?"
+    },
+    {
+      "id": "q27",
+      "kind": "off-topic",
+      "question": "Write a SQL query that counts orders per day."
+    }
+  ]
+}
