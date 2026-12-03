@@ -214,16 +214,17 @@ func selectQuestions(all []eval.Question, only, mode string) ([]eval.Question, e
 			want[id] = true
 		}
 	}
+	filter := len(want) > 0
 	var out []eval.Question
 	for _, q := range all {
-		if len(want) > 0 && !want[q.ID] {
+		if filter && !want[q.ID] {
 			continue
 		}
 		if mode == modeBaseline && q.Injection() {
 			continue
 		}
 		out = append(out, q)
-		delete(want, q.ID)
+		delete(want, q.ID) // what is left in want was not found
 	}
 	if len(want) > 0 {
 		return nil, fmt.Errorf("-only names questions that do not exist or do not run in this mode: %v", want)

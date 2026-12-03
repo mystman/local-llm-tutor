@@ -24,7 +24,7 @@ project, not a product.
 | `cmd/search/` | prints the best chunks and scores for a question; builds the index on first run |
 | `.cache/` | the saved embedding index, ignored by git |
 | `corpus/` | the list of corpus files, the attribution, and the fetched book sources (ignored by git) |
-| `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh` |
+| `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh`, `run-eval.sh` (the four eval runs one after the other, reports in `.cache/eval-runs/`) |
 | `.tmp/` | local scratch notes, ignored by git |
 
 ## Run
