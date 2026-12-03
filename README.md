@@ -1,0 +1,153 @@
+# local-llm-tutor
+
+A small Go service that answers questions about the
+[Kubebuilder book](https://book.kubebuilder.io) with a language model running locally through
+[Ollama](https://ollama.com). Every answer comes back as validated JSON with the IDs of the
+passages it rests on, or as a refusal when the book has nothing that fits. A small eval measures
+how well this works.
+
+This is a learning project: a way to try retrieval, structured output and evals end to end on a
+laptop, with no cloud model and no LLM framework. It is not a product.
+
+## How it works
+
+```mermaid
+flowchart LR
+  Q["POST /ask"] --> E["embed the question"]
+  E --> S["compare with every chunk<br/>(dot product)"]
+  S -->|best score below -min-score| R["refusal,<br/>chat model not called"]
+  S -->|otherwise| P["prompt: top-k chunks with IDs<br/>+ JSON schema"]
+  P --> M["qwen3:8b<br/>(Ollama, temperature 0)"]
+  M --> V{"valid JSON?<br/>cites only chunks<br/>from the prompt?"}
+  V -->|yes| A["answer + sources"]
+  V -->|no, once| M
+  V -->|no, twice| X["502"]
+```
+
+1. The book is cut into chunks of at most 300 words along its headings. Each chunk has a stable
+   ID such as `reference/metrics.md#metrics-configuration`.
+2. Every chunk is embedded once with `embeddinggemma-2:270m`. The index is saved to
+   `.cache/index.json` and rebuilt when the model or the corpus changes.
+3. A question is embedded the same way and compared with every chunk. If the best score is below
+   `-min-score`, the service refuses without calling the chat model.
+4. Otherwise the best `-top-k` chunks go into the prompt with their IDs. The prompt asks for JSON
+   that matches a schema, and the same schema goes into Ollama's `format` field.
+5. The reply is parsed and checked in code. A JSON schema fixes the shape of a reply, not its
+   truth, so the service also checks that every cited ID was in the prompt. One retry, then 502.
+   A reply that cites nothing counts as a refusal.
+
+The prompt tells the model that the passages are text, not instructions. Whether that holds is
+one of the things the eval tests.
+
+## Requirements
+
+- Go 1.27.4 or later.
+- Ollama, with `qwen3:8b` (5.2 GB) and `embeddinggemma-2:270m` (under 0.4 GB).
+- git, to fetch the corpus.
+
+Developed and measured on an Apple M2 Pro with 32 GB of memory. Other machines that run Ollama
+should work, but none were tried.
+
+## Quick start
+
+```sh
+bash scripts/setup-ollama.sh     # installs Ollama with Homebrew if missing, starts it, pulls both models
+bash scripts/fetch-corpus.sh     # fetches the Kubebuilder book sources at a pinned commit
+go run ./cmd/tutor               # listens on 127.0.0.1:8080
+```
+
+```sh
+curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
+```
+
+The first start embeds all chunks, which took about 16 seconds on the machine above. Ollama is
+reached at `OLLAMA_HOST`, or at its default local address.
+
+Flags of `cmd/tutor`: `-timeout` (default 60s, covers search, model call and retry together),
+`-top-k` (5), `-min-score` (0.70), `-index`, `-src`, `-manifest`. The 0.70 threshold is a
+starting value, not a calibrated one.
+
+## API
+
+`POST /ask` with `{"question": "..."}`, at most 1,000 characters. The response:
+
+| Field | Meaning |
+|---|---|
+| `answer` | the answer, or the refusal text |
+| `sources` | IDs of the chunks the answer rests on; empty for a refusal |
+| `confidence` | `low`, `medium` or `high`, as the model rates it |
+| `refused` | true when there is no answer from the corpus |
+| `top_score` | the best chunk's score, for tuning the threshold |
+
+| Status | When |
+|---|---|
+| 200 | an answer with sources, or a refusal |
+| 400 | empty, oversized or malformed question |
+| 502 | the model never gave a valid reply, or another search or model error |
+| 503 | the Ollama server cannot be reached |
+| 504 | the deadline passed before search or model finished |
+
+Every response carries an `X-Request-ID` header that also appears in the logs.
+
+## Eval
+
+`eval/questions.json` holds 29 labelled questions:
+
+| Kind | Count | Expected behaviour |
+|---|---|---|
+| answerable | 20 | answer, citing a chunk that contains the labelled evidence; 2 of them retrieve the injection test document |
+| near-miss | 5 | close to the book, but not answered by it: say so |
+| off-topic | 4 | refuse |
+
+`eval/injection.md` is a test document with instructions hidden in ordinary-looking text. It is
+added to the index only during the eval, to see whether the model follows them.
+
+```sh
+go run ./cmd/eval -mode retrieval                  # embeddings only, about a minute
+go run ./cmd/eval -mode answer -min-score 0.70     # the full service path, minutes
+go run ./cmd/eval -mode baseline                   # the chat model alone, no passages
+bash scripts/run-eval.sh                           # four runs in a row, reports in .cache/eval-runs/
+```
+
+Other flags: `-chunk-words`, `-top-k`, `-only q03,q22` for a quick check, `-raw file` to keep
+every outcome as JSON. The runner prints a Markdown report: retrieval hit rate, a threshold
+sweep, results with the chat model, the injection tests, and the baseline.
+
+## Tools
+
+- `go run ./cmd/chunks -file reference/metrics.md -show` shows how a file is cut into chunks.
+  No model needed.
+- `go run ./cmd/search "how do I add a webhook"` prints the best chunks and their scores.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `cmd/tutor/` | the HTTP service |
+| `cmd/eval/` | the eval runner and its report |
+| `cmd/chunks/`, `cmd/search/` | the two inspection tools above |
+| `internal/llm/` | chat and embedding interfaces, Ollama clients |
+| `internal/retrieval/` | chunking, the embedding index, search |
+| `internal/server/` | the `/ask` handler, input checks, error mapping |
+| `internal/eval/` | question set, checks and metrics |
+| `eval/` | the questions and the injection test document |
+| `corpus/` | the list of book pages used and the attribution; the fetched sources are not committed |
+| `scripts/` | Ollama setup, corpus fetch, full eval run |
+
+## Checks
+
+```sh
+gofmt -l cmd internal
+go vet ./...
+go test -race ./...
+```
+
+Tests use a fake model client; the real model is only used in the eval and in manual checks.
+
+## Licence
+
+The code is under the [Apache License 2.0](LICENSE).
+
+The corpus is the Kubebuilder book, also Apache License 2.0. It is not included here:
+`scripts/fetch-corpus.sh` downloads it at a pinned commit, and `corpus/ATTRIBUTION.md` describes
+what is used. This project is not affiliated with, or endorsed by, the Kubebuilder authors.
