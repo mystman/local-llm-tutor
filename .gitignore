@@ -1,0 +1,9 @@
+# build output
+/tutor
+/eval
+
+# local scratch
+/.tmp/
+
+# macOS
+.DS_Store
