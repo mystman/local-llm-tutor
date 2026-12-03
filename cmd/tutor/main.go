@@ -23,11 +23,14 @@ const (
 	embedModel = "embeddinggemma-2:270m"
 )
 
-// defaultMinScore is a starting value, not a calibrated one. In a manual run
-// of five questions the best score was 0.647 for a question unrelated to the
-// corpus, 0.727 for a related question the corpus does not cover, and 0.739 to
-// 0.853 for three questions it does cover. 0.70 refuses only the unrelated
-// kind. The eval must set the real value.
+// defaultMinScore is 0.70. In the eval (29 questions, chunks of 300 words) the
+// best score was 0.628 to 0.678 for off-topic questions, 0.727 to 0.812 for
+// near-miss questions (close to the book, not covered by it) and 0.763 to
+// 0.879 for answerable ones. The last two ranges overlap, so no threshold
+// separates them. At 0.70 the threshold refuses the off-topic questions and
+// the chat model refused all five near-miss questions. 0.76 gave the same
+// results with three fewer model calls, but only 0.003 above the lowest
+// answerable score. A small sample with one model: a reading, not a proof.
 const defaultMinScore = 0.70
 
 // How long one /ask request may take, model call and retry together. In

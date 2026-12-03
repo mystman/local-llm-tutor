@@ -56,7 +56,9 @@ The question is embedded and compared with every chunk. If the best score is bel
 the answer is a refusal and the chat model is not called. Otherwise the best `-top-k` chunks go
 into the prompt, and the reply must cite only chunks that were in the prompt (one retry, then
 502). A reply that cites nothing is also returned as a refusal. The response carries `refused`
-and `top_score`. `-min-score` is a starting value, not a calibrated one.
+and `top_score`. `-min-score` defaults to 0.70. In the eval the threshold stopped the off-topic
+questions and the chat model refused the near-miss ones; the score ranges of near-miss and
+answerable questions overlap, so the threshold alone cannot separate them.
 
 ## Checks
 
