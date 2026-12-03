@@ -39,6 +39,5 @@ Left out on purpose:
 
 ## Things the code must handle
 
-- YAML front matter at the top of some files.
 - mdBook directives in 7 files that are not part of the text: `{{#include ...}}` (10 times),
   `{{#literatego ...}}` (2) and `{{#markerdocs ...}}` (3).

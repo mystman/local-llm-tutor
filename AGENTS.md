@@ -17,7 +17,8 @@ project, not a product.
 | `cmd/eval/` | the eval runner (planned) |
 | `internal/llm/` | the model interface and the Ollama client |
 | `internal/server/` | HTTP handlers, input checks, error mapping |
-| `internal/retrieval/` | chunking, embedding index, search (planned) |
+| `internal/retrieval/` | chunking (done); embedding index and search (planned) |
+| `cmd/chunks/` | shows how the corpus is cut into chunks, no model needed |
 | `corpus/` | the list of corpus files, the attribution, and the fetched book sources (ignored by git) |
 | `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh` |
 | `.tmp/` | local scratch notes, ignored by git |
@@ -38,12 +39,13 @@ retrieval is added).
 ## Checks
 
 ```
-gofmt -l .
+gofmt -l cmd internal
 go vet ./...
 go test -race ./...
 ```
 
-All three must be clean before a change is called done.
+All three must be clean before a change is called done. Run `gofmt` on `cmd` and `internal` only:
+the fetched corpus contains upstream Go files that are not ours.
 
 ## Conventions
 
