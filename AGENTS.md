@@ -17,7 +17,7 @@ project, not a product.
 | `cmd/eval/` | the eval runner (planned) |
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
 | `internal/server/` | HTTP handlers, input checks, error mapping |
-| `internal/retrieval/` | chunking, the embedding index (build, save, load) and search; the service does not use it yet |
+| `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
 | `cmd/chunks/` | shows how the corpus is cut into chunks, no model needed |
 | `cmd/search/` | prints the best chunks and scores for a question; builds the index on first run |
 | `.cache/` | the saved embedding index, ignored by git |
@@ -30,13 +30,22 @@ project, not a product.
 ```
 bash scripts/setup-ollama.sh        # installs Ollama (Homebrew), starts it, pulls the two models
 bash scripts/fetch-corpus.sh        # fetches the Kubebuilder book sources into corpus/kubebuilder
-go run ./cmd/tutor                  # flag: -timeout (default 60s)
+go run ./cmd/tutor                  # flags: -timeout (60s), -top-k (5), -min-score (0.70)
 curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
 ```
 
 The service listens on `127.0.0.1:8080` and talks to Ollama at `OLLAMA_HOST`, or the default local
-address. The models are `qwen3:8b` (chat) and `embeddinggemma-2:270m` (embeddings, used once
-retrieval is added).
+address. The models are `qwen3:8b` (chat) and `embeddinggemma-2:270m` (embeddings). On the first
+start it embeds all chunks and saves the index to `.cache/index.json`, which takes about 16 s on
+an Apple M2 Pro; later starts load the file, and rebuild it when the model or the corpus changes.
+
+## How a question is answered
+
+The question is embedded and compared with every chunk. If the best score is below `-min-score`,
+the answer is a refusal and the chat model is not called. Otherwise the best `-top-k` chunks go
+into the prompt, and the reply must cite only chunks that were in the prompt (one retry, then
+502). A reply that cites nothing is also returned as a refusal. The response carries `refused`
+and `top_score`. `-min-score` is a starting value, not a calibrated one.
 
 ## Checks
 
