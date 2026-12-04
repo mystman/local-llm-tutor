@@ -167,6 +167,11 @@ go test -race ./...
 
 Tests use a fake model client; the real model is only used in the eval and in manual checks.
 
+## Roadmap
+
+Planned extensions (pgvector, long calls as jobs, a web form, Kind, Keycloak) are in
+[ROADMAP.md](ROADMAP.md).
+
 ## Licence
 
 The code is under the [Apache License 2.0](LICENSE).
