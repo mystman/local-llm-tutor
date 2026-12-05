@@ -41,6 +41,15 @@ Put the service behind a Keycloak sign-in, so only signed-in users can ask quest
 - Shows: token checks in front of an API, and what the service needs to know about the user.
 - Needs: a Keycloak instance, most naturally inside the cluster from item 4.
 
+## 6. An MCP server
+
+A second program, `cmd/mcp`, that offers the tutor's question answering as a tool over the Model Context Protocol (MCP), so an MCP host such as a coding agent or a chat app can ask the book a question and get the answer with its sources.
+
+- Shows: MCP from the server side: how a tool is described (name, description, input schema), what a tool result carries, and how a local host starts the server over stdio. The tool would return the same fields as `/ask`, sources and refusal included.
+- Shows also: that the existing checks still apply when the caller is a model. The same question length limit holds, and the passages are still text, not instructions.
+- Needs: the MCP Go SDK (`github.com/modelcontextprotocol/go-sdk`). Check before starting: its current version and which specification revision it implements, and which local host to test it with.
+- Links to item 5: over HTTP, an MCP server acts as an OAuth resource server, so the Keycloak sign-in could protect it too.
+
 ## Not planned
 
 A hosted model behind the same interface. It would send questions and passages to an outside service, and the project is meant to run entirely on one machine.
