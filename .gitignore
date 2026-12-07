@@ -5,6 +5,9 @@
 # local scratch
 /.tmp/
 
+# local secrets, such as the database password
+/.env
+
 # embedding index built by cmd/search (generated data)
 /.cache/
 
