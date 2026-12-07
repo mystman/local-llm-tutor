@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>local-llm-tutor</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.4rem; }
+  button { margin-top: 1rem; font: inherit; padding: 0.4rem 1.2rem; }
+  #status { margin-top: 1.5rem; color: #555; }
+  #status.error { color: #b00020; }
+  #answer { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Ask the Kubebuilder book</h1>
+<form id="ask">
+  <label for="tenant">Tenant <small>(only with -store pg)</small></label>
+  <input id="tenant" autocomplete="off" placeholder="School A">
+  <label for="question">Question</label>
+  <textarea id="question" rows="3" maxlength="1000" required></textarea>
+  <button type="submit">Ask</button>
+</form>
+<p id="status" role="status"></p>
+<div id="result" hidden>
+  <p id="answer"></p>
+  <p id="meta"></p>
+  <ul id="sources"></ul>
+</div>
+<script>
+// Asks through /jobs: POST starts the job, then GET is repeated every second
+// until the job has finished. Everything the model wrote is set with
+// textContent, so HTML inside an answer is shown as text and never runs.
+const form = document.getElementById("ask");
+const button = form.querySelector("button");
+const statusEl = document.getElementById("status");
+const resultEl = document.getElementById("result");
+
+function show(text, isError) {
+  statusEl.textContent = text;
+  statusEl.className = isError ? "error" : "";
+}
+
+async function errorText(res) {
+  try {
+    return (await res.json()).error || res.statusText;
+  } catch {
+    return res.statusText;
+  }
+}
+
+function showAnswer(a, seconds) {
+  show("Answered in " + seconds + " s");
+  document.getElementById("answer").textContent = a.answer;
+  document.getElementById("meta").textContent =
+    (a.refused ? "Refused. " : "") + "Confidence: " + a.confidence + ", top score: " + a.top_score.toFixed(3);
+  document.getElementById("sources").replaceChildren(...a.sources.map((s) => {
+    const li = document.createElement("li");
+    li.textContent = s;
+    return li;
+  }));
+  resultEl.hidden = false;
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  button.disabled = true;
+  resultEl.hidden = true;
+  // The tenant is read once, so every request of this question carries the same one.
+  const headers = {};
+  const tenant = document.getElementById("tenant").value.trim();
+  if (tenant) headers["X-Tenant"] = tenant;
+  try {
+    const question = document.getElementById("question").value;
+    const res = await fetch("/jobs", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    if (res.status !== 202) {
+      show(await errorText(res), true);
+      return;
+    }
+    const job = await res.json();
+    const start = Date.now();
+    const elapsed = () => Math.round((Date.now() - start) / 1000);
+    for (;;) {
+      show("Waiting for the answer: " + elapsed() + " s");
+      await new Promise((done) => setTimeout(done, 1000));
+      const r = await fetch("/jobs/" + encodeURIComponent(job.id), { headers });
+      if (r.status !== 200) {
+        show(await errorText(r), true);
+        return;
+      }
+      const j = await r.json();
+      if (j.state === "running") continue;
+      if (j.state === "failed") {
+        show((j.result && j.result.error) || "the job failed", true);
+        return;
+      }
+      showAnswer(j.result, elapsed());
+      return;
+    }
+  } catch (err) {
+    show("The service did not answer: " + err.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

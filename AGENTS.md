@@ -16,7 +16,7 @@ project, not a product.
 | `cmd/tutor/` | the HTTP service |
 | `cmd/eval/` | the eval runner: retrieval only, the full service, or the chat model alone; prints a Markdown report |
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
-| `internal/server/` | HTTP handlers (`/ask`, `/jobs`), the in-memory job store, input checks, error mapping |
+| `internal/server/` | HTTP handlers (`/ask`, `/jobs`), the in-memory job store, the web form (`form.html`, embedded and served at `GET /` outside the tenant check by `WithPage`), input checks, error mapping |
 | `internal/eval/` | reads the question set, checks chunks and answers against it, and counts the results (hit rate, threshold sweep, summary) |
 | `eval/` | `questions.json`: 29 labelled questions (18 answerable, 2 injection tests, 5 near-miss, 4 off-topic); `injection.md`: a test document with injected instructions, indexed only by the eval |
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
@@ -39,6 +39,7 @@ bash scripts/setup-ollama.sh        # installs Ollama (Homebrew), pulls the two 
 bash scripts/fetch-corpus.sh        # fetches the Kubebuilder book sources into corpus/kubebuilder
 go run ./cmd/tutor                  # flags: -timeout (60s), -top-k (5), -min-score (0.70)
 curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
+# or open http://127.0.0.1:8080/ in a browser: the web form asks through /jobs
 ```
 
 The eval needs the same two models and the corpus. `-mode retrieval` embeds only and takes about a

@@ -109,6 +109,7 @@ func run() error {
 	if tenants != nil {
 		handler = server.RequireTenant(handler, tenants, logger)
 	}
+	handler = server.WithPage(handler) // the web form, outside the tenant check
 
 	// Local only: the service answers on this machine and nowhere else.
 	// No WriteTimeout on purpose: a model call can take tens of seconds.

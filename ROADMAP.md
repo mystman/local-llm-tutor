@@ -26,7 +26,9 @@ Done (2026-12-07): `POST /jobs` and `GET /jobs/{id}` next to `/ask`, which stays
 
 ## 3. A simple web form
 
-One HTML page served by the service, so a question can be tried from a browser without `curl`. It would use the job endpoint from item 2 and show that the answer is on its way.
+Done (2026-12-07): `internal/server/form.html` at `GET /`, served outside the tenant check because a browser sends no `X-Tenant` when it loads a page; with `-store pg` the page's Tenant field sets the header; see the README.
+
+One HTML page served by the service, so a question can be tried from a browser without `curl`. It uses the job endpoints from item 2 and shows how long the answer has been on its way.
 
 - Shows: the service used the way a person would use it, with the waiting time visible.
 - Needs: no framework, one static page with a few lines of script.

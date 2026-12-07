@@ -61,6 +61,8 @@ go run ./cmd/tutor               # listens on 127.0.0.1:8080
 curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
 ```
 
+Or open `http://127.0.0.1:8080/` in a browser: a form that asks through `/jobs` (see the API below) and shows how long the answer takes. With `-store pg`, fill in the Tenant field.
+
 The first start embeds all chunks, which took about 16 seconds on the machine above. Ollama is
 reached at `OLLAMA_HOST`, or at its default local address.
 
@@ -178,7 +180,7 @@ a rate, on 29 questions and one model.
 | `internal/retrieval/` | chunking, the embedding index, search |
 | `internal/pgstore/` | search in PostgreSQL, tenant lookup |
 | `internal/tenant/` | the request's tenant in its context |
-| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the `X-Tenant` check, input checks, error mapping |
+| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the web form, the `X-Tenant` check, input checks, error mapping |
 | `internal/eval/` | question set, checks and metrics |
 | `eval/` | the questions and the injection test document |
 | `db/` | the PostgreSQL schema: tables, roles, row-level security, an HNSW index; a demo of which index a tenant's search uses |
