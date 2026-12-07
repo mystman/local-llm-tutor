@@ -12,7 +12,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/mystman/local-llm-tutor/internal/llm"
+	"github.com/mystman/local-llm-tutor/internal/pgstore"
 	"github.com/mystman/local-llm-tutor/internal/retrieval"
 	"github.com/mystman/local-llm-tutor/internal/server"
 )
@@ -52,8 +55,12 @@ func run() error {
 	src := flag.String("src", "corpus/kubebuilder/docs/book/src", "folder with the book sources")
 	manifest := flag.String("manifest", "corpus/files.txt", "list of the files to read, relative to -src")
 	indexPath := flag.String("index", ".cache/index.json", "where the embedding index is saved")
+	store := flag.String("store", "memory", "where to search: memory (the index file) or pg (PostgreSQL; every request needs an X-Tenant header)")
+	dbURL := flag.String("db", "postgres://tutor_app@127.0.0.1:5432/tutor?sslmode=disable", "database for -store pg; the password is read from TUTOR_APP_PASSWORD")
 	flag.Parse()
 	switch {
+	case *store != "memory" && *store != "pg":
+		return fmt.Errorf("-store must be memory or pg, got %q", *store)
 	case *timeout <= 0:
 		return fmt.Errorf("-timeout must be positive, got %s", *timeout)
 	case *topK <= 0:
@@ -74,27 +81,34 @@ func run() error {
 		return err
 	}
 
-	// The index is built before the service listens. The first run embeds every
-	// chunk, which took about 16 s on an Apple M2 Pro; later runs load the file.
-	chunks, err := retrieval.LoadCorpus(*src, *manifest, retrieval.DefaultOptions)
-	if err != nil {
-		return fmt.Errorf("%w (run scripts/fetch-corpus.sh first?)", err)
+	var searcher server.Searcher
+	var tenants server.TenantLookup // only the pg store has tenants
+	switch *store {
+	case "memory":
+		ix, err := loadIndex(logger, embedder, *src, *manifest, *indexPath)
+		if err != nil {
+			return err
+		}
+		searcher = retrieval.Searcher{Index: ix, Embedder: embedder}
+	case "pg":
+		pool, err := openPool(*dbURL)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		searcher = pgstore.Searcher{Pool: pool, Embedder: embedder}
+		tenants = pgstore.Tenants{Pool: pool}.ID
+		logger.Info("store ready", "store", "pg")
 	}
-	buildCtx, stopBuild := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	indexStart := time.Now()
-	ix, reused, err := retrieval.LoadOrBuild(buildCtx, embedder, embedModel, *indexPath, chunks)
-	stopBuild()
-	if err != nil {
-		return fmt.Errorf("embedding index: %w", err)
-	}
-	logger.Info("index ready", "chunks", len(ix.Chunks), "reused", reused, "path", *indexPath,
-		"duration_ms", time.Since(indexStart).Milliseconds())
 
-	handler := server.New(client, retrieval.Searcher{Index: ix, Embedder: embedder}, logger, server.Config{
+	handler := server.New(client, searcher, logger, server.Config{
 		Timeout:  *timeout,
 		TopK:     *topK,
 		MinScore: *minScore,
 	})
+	if tenants != nil {
+		handler = server.RequireTenant(handler, tenants, logger)
+	}
 
 	// Local only: the service answers on this machine and nowhere else.
 	// No WriteTimeout on purpose: a model call can take tens of seconds.
@@ -129,4 +143,48 @@ func run() error {
 		}
 		return nil
 	}
+}
+
+// loadIndex reads the corpus and returns the in-memory index, built before the
+// service listens. The first run embeds every chunk, which took about 16 s on
+// an Apple M2 Pro; later runs load the saved file.
+func loadIndex(logger *slog.Logger, embedder llm.Embedder, src, manifest, indexPath string) (*retrieval.Index, error) {
+	chunks, err := retrieval.LoadCorpus(src, manifest, retrieval.DefaultOptions)
+	if err != nil {
+		return nil, fmt.Errorf("%w (run scripts/fetch-corpus.sh first?)", err)
+	}
+	buildCtx, stopBuild := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopBuild()
+	start := time.Now()
+	ix, reused, err := retrieval.LoadOrBuild(buildCtx, embedder, embedModel, indexPath, chunks)
+	if err != nil {
+		return nil, fmt.Errorf("embedding index: %w", err)
+	}
+	logger.Info("index ready", "chunks", len(ix.Chunks), "reused", reused, "path", indexPath,
+		"duration_ms", time.Since(start).Milliseconds())
+	return ix, nil
+}
+
+// openPool connects to PostgreSQL as tutor_app and checks the connection, so a
+// wrong address or password stops the service at start, not at the first
+// question.
+func openPool(url string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("-db: %w", err)
+	}
+	if pw := os.Getenv("TUTOR_APP_PASSWORD"); pw != "" {
+		cfg.ConnConfig.Password = pw
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	return pool, nil
 }

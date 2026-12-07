@@ -44,6 +44,7 @@ one of the things the eval tests.
 - Go 1.27.4 or later.
 - Ollama, with `qwen3:8b` (5.2 GB) and `embeddinggemma-2:270m` (under 0.4 GB).
 - git, to fetch the corpus.
+- Podman, only for the optional PostgreSQL store.
 
 Developed and measured on an Apple M2 Pro with 32 GB of memory. Other machines that run Ollama
 should work, but none were tried.
@@ -51,7 +52,7 @@ should work, but none were tried.
 ## Quick start
 
 ```sh
-bash scripts/setup-ollama.sh     # installs Ollama with Homebrew if missing, starts it, pulls both models
+bash scripts/setup-ollama.sh     # installs Ollama with Homebrew if missing, pulls both models; start the server first in another terminal (the script prints the command)
 bash scripts/fetch-corpus.sh     # fetches the Kubebuilder book sources at a pinned commit
 go run ./cmd/tutor               # listens on 127.0.0.1:8080
 ```
@@ -65,7 +66,28 @@ reached at `OLLAMA_HOST`, or at its default local address.
 
 Flags of `cmd/tutor`: `-timeout` (default 60s, covers search, model call and retry together),
 `-top-k` (5), `-min-score` (0.70), `-index`, `-src`, `-manifest`. The 0.70 threshold is the
-value the eval below supports.
+value the eval below supports. `-store pg` and `-db` select the PostgreSQL store below.
+
+## PostgreSQL store (optional)
+
+The chunks can also live in PostgreSQL with pgvector, shared by two made-up tenants, School A and School B. Row-level security keeps them apart: the search query has no tenant condition of its own, and the database still returns only the asking tenant's chunks. A request names its tenant in an `X-Tenant` header, a stand-in for sign-in.
+
+```sh
+bash scripts/setup-postgres.sh      # PostgreSQL 19 with pgvector 0.8.7 in Podman, on 127.0.0.1:5432; passwords go to .env (git-ignored)
+bash scripts/apply-schema.sh        # builds the tutor database from db/; --reset deletes it and builds it again
+(set -a; . ./.env; go run ./cmd/load -tenant "School A")
+(set -a; . ./.env; go run ./cmd/load -tenant "School B" -prefix plugins/extending/)
+(set -a; . ./.env; go run ./cmd/tutor -store pg)
+```
+
+```sh
+curl -s -X POST localhost:8080/ask -H 'X-Tenant: School A' -d '{"question":"What is a controller?"}'
+```
+
+- Two roles: `tutor_owner` owns the tables and loads the chunks; `tutor_app`, which the service uses, can only read. Neither is a superuser or exempt from row-level security, and the policy is forced, so it binds the owner too.
+- Each search runs in its own transaction that first sets the tenant with `set_config('app.tenant_id', ..., true)`. The setting ends with the transaction, so a pooled connection does not carry it into the next request. With no tenant set, no rows are visible.
+- The loader takes the vectors from the same index file as the in-memory store. pgvector's `<#>` gives the negative inner product, so the scores match the in-memory ones up to rounding and `-min-score` keeps its meaning.
+- School B holds only the 38 chunks under `plugins/extending/`. Asked "What is a controller?", School A's best chunk scored 0.739 and the question went to the model; School B's best scored 0.677 and was refused by the threshold, with no model call (2026-12-07).
 
 ## API
 
@@ -82,9 +104,9 @@ value the eval below supports.
 | Status | When |
 |---|---|
 | 200 | an answer with sources, or a refusal |
-| 400 | empty, oversized or malformed question |
+| 400 | empty, oversized or malformed question; with `-store pg`, a missing or unknown `X-Tenant` |
 | 502 | the model never gave a valid reply, or another search or model error |
-| 503 | the Ollama server cannot be reached |
+| 503 | the Ollama server cannot be reached; with `-store pg`, the tenant could not be checked |
 | 504 | the deadline passed before search or model finished |
 
 Every response carries an `X-Request-ID` header that also appears in the logs.
@@ -149,13 +171,17 @@ a rate, on 29 questions and one model.
 | `cmd/tutor/` | the HTTP service |
 | `cmd/eval/` | the eval runner and its report |
 | `cmd/chunks/`, `cmd/search/` | the two inspection tools above |
+| `cmd/load/` | loads the chunks into PostgreSQL for one tenant |
 | `internal/llm/` | chat and embedding interfaces, Ollama clients |
 | `internal/retrieval/` | chunking, the embedding index, search |
-| `internal/server/` | the `/ask` handler, input checks, error mapping |
+| `internal/pgstore/` | search in PostgreSQL, tenant lookup |
+| `internal/tenant/` | the request's tenant in its context |
+| `internal/server/` | the `/ask` handler, the `X-Tenant` check, input checks, error mapping |
 | `internal/eval/` | question set, checks and metrics |
 | `eval/` | the questions and the injection test document |
+| `db/` | the PostgreSQL schema: tables, roles, row-level security |
 | `corpus/` | the list of book pages used and the attribution; the fetched sources are not committed |
-| `scripts/` | Ollama setup, corpus fetch, full eval run |
+| `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema |
 
 ## Checks
 
@@ -165,7 +191,7 @@ go vet ./...
 go test -race ./...
 ```
 
-Tests use a fake model client; the real model is only used in the eval and in manual checks.
+Tests use a fake model client; the real model is only used in the eval and in manual checks. The PostgreSQL store has unit tests only; it was checked by hand against a throwaway database.
 
 ## Roadmap
 

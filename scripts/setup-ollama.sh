@@ -25,22 +25,15 @@ if ! command -v ollama >/dev/null 2>&1; then
   fi
 fi
 
-# 2. The server.
+# 2. The server. This script does not start it: run it in its own terminal, where its log is
+#    visible and Ctrl+C stops it. The two settings are the ones the Homebrew service uses.
 if ! server_up; then
   if [ -n "${OLLAMA_HOST:-}" ]; then
     die "no Ollama server answers at OLLAMA_HOST=$OLLAMA_HOST"
   fi
-  if command -v brew >/dev/null 2>&1 && brew list ollama >/dev/null 2>&1; then
-    say "starting the Ollama service with Homebrew (it also restarts at login; stop it with: brew services stop ollama)"
-    brew services start ollama
-  else
-    die "the Ollama server is not running; start it in another terminal with: ollama serve"
-  fi
-  for _ in $(seq 1 30); do
-    server_up && break
-    sleep 1
-  done
-  server_up || die "the Ollama server did not answer within 30 seconds"
+  die "the Ollama server is not running; start it in another terminal with:
+  OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 ollama serve
+then run this script again"
 fi
 say "Ollama server is up"
 

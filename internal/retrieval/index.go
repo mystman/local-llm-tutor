@@ -91,16 +91,9 @@ func (ix *Index) Search(ctx context.Context, emb llm.Embedder, question string, 
 	if len(ix.Vectors) == 0 || k <= 0 {
 		return nil, nil
 	}
-	got, err := emb.Embed(ctx, []string{question})
+	q, err := QuestionVector(ctx, emb, question)
 	if err != nil {
-		return nil, fmt.Errorf("embed question: %w", err)
-	}
-	if len(got) != 1 {
-		return nil, fmt.Errorf("embed question: got %d vectors, want 1", len(got))
-	}
-	q, err := normalize(got[0])
-	if err != nil {
-		return nil, fmt.Errorf("question: %w", err)
+		return nil, err
 	}
 	if len(q) != len(ix.Vectors[0]) {
 		return nil, fmt.Errorf("question vector has %d numbers, the index has %d (different model?)", len(q), len(ix.Vectors[0]))
@@ -113,6 +106,24 @@ func (ix *Index) Search(ctx context.Context, emb llm.Embedder, question string, 
 	// Stable, so equal scores keep the corpus order and the result is repeatable.
 	sort.SliceStable(hits, func(a, b int) bool { return hits[a].Score > hits[b].Score })
 	return hits[:min(k, len(hits))], nil
+}
+
+// QuestionVector embeds the question and scales the vector to length 1, as the
+// chunk vectors are, so its dot product with a chunk is the score that
+// -min-score is compared with. Every store uses it.
+func QuestionVector(ctx context.Context, emb llm.Embedder, question string) ([]float32, error) {
+	got, err := emb.Embed(ctx, []string{question})
+	if err != nil {
+		return nil, fmt.Errorf("embed question: %w", err)
+	}
+	if len(got) != 1 {
+		return nil, fmt.Errorf("embed question: got %d vectors, want 1", len(got))
+	}
+	q, err := normalize(got[0])
+	if err != nil {
+		return nil, fmt.Errorf("question: %w", err)
+	}
+	return q, nil
 }
 
 // Save writes the index to path as JSON. It writes a temporary file first, so

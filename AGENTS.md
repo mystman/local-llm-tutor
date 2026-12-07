@@ -22,15 +22,20 @@ project, not a product.
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
 | `cmd/chunks/` | shows how the corpus is cut into chunks, no model needed |
 | `cmd/search/` | prints the best chunks and scores for a question; builds the index on first run |
+| `cmd/load/` | loads the chunks and vectors of the index file into PostgreSQL for one tenant (`-tenant`, `-prefix`), replacing that tenant's chunks |
+| `internal/pgstore/` | the PostgreSQL store: search (implements `server.Searcher`), tenant lookup, vectors as pgvector text |
+| `internal/tenant/` | carries the request's tenant ID in its context |
+| `db/` | the schema, applied in name order: `001_init.sql` (extension, tables), `002_roles.sql` (`tutor_owner`, `tutor_app`), `003_rls.sql` (row-level security on `chunks`) |
 | `.cache/` | the saved embedding index, ignored by git |
 | `corpus/` | the list of corpus files, the attribution, and the fetched book sources (ignored by git) |
-| `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh`, `run-eval.sh` (the four eval runs one after the other, reports in `.cache/eval-runs/`) |
+| `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh`, `run-eval.sh` (the four eval runs one after the other, reports in `.cache/eval-runs/`), `setup-postgres.sh` (the Podman container; passwords in `.env`), `apply-schema.sh` (builds the `tutor` database from `db/`; `--reset` rebuilds) |
+| `.env` | database passwords written by `setup-postgres.sh`, ignored by git |
 | `.tmp/` | local scratch notes, ignored by git |
 
 ## Run
 
 ```
-bash scripts/setup-ollama.sh        # installs Ollama (Homebrew), starts it, pulls the two models
+bash scripts/setup-ollama.sh        # installs Ollama (Homebrew), pulls the two models; the server runs in its own terminal (the script prints the command)
 bash scripts/fetch-corpus.sh        # fetches the Kubebuilder book sources into corpus/kubebuilder
 go run ./cmd/tutor                  # flags: -timeout (60s), -top-k (5), -min-score (0.70)
 curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
@@ -44,6 +49,18 @@ model with no passages. Flags: `-chunk-words`, `-top-k`, `-min-score`, `-only q0
 go run ./cmd/eval -mode retrieval -chunk-words 300
 go run ./cmd/eval -mode answer -min-score 0.70
 ```
+
+The PostgreSQL store (optional) needs Podman:
+
+```
+bash scripts/setup-postgres.sh      # PostgreSQL 19 with pgvector 0.8.7 on 127.0.0.1:5432
+bash scripts/apply-schema.sh        # --reset deletes the database and its roles first
+(set -a; . ./.env; go run ./cmd/load -tenant "School A")
+(set -a; . ./.env; go run ./cmd/load -tenant "School B" -prefix plugins/extending/)
+(set -a; . ./.env; go run ./cmd/tutor -store pg)   # -db sets the address; requests need an X-Tenant header
+```
+
+The schema files run once each and are not tracked: after a new file in `db/`, rebuild with `apply-schema.sh --reset` and load the chunks again. `CREATE EXTENSION vector` needs a superuser, so `apply-schema.sh` runs the files as `postgres`.
 
 The service listens on `127.0.0.1:8080` and talks to Ollama at `OLLAMA_HOST`, or the default local
 address. The models are `qwen3:8b` (chat) and `embeddinggemma-2:270m` (embeddings). On the first
@@ -60,6 +77,8 @@ and `top_score`. `-min-score` defaults to 0.70. In the eval the threshold stoppe
 questions and the chat model refused the near-miss ones; the score ranges of near-miss and
 answerable questions overlap, so the threshold alone cannot separate them.
 
+With `-store pg` the same steps run, but the search is one SQL query. `server.RequireTenant` reads `X-Tenant`, looks the name up in `tenants` (400 when missing or unknown) and puts the tenant ID in the request context. `pgstore.Searcher` opens a transaction, sets the tenant with `set_config('app.tenant_id', $1, true)`, and orders by `embedding <#> $1`; the query has no tenant condition, because row-level security adds it. A context without a tenant is an error (`pgstore.ErrNoTenant`), not an empty result. The service connects as `tutor_app` (read only, not the owner, no `BYPASSRLS`); the loader as `tutor_owner`, and it also sets the tenant, because the policy is forced. Scores match the in-memory index up to rounding: pgvector sums in single precision, Go in double.
+
 ## Checks
 
 ```
@@ -73,11 +92,11 @@ the fetched corpus contains upstream Go files that are not ours.
 
 ## Conventions
 
-- Standard library first. The model client is `github.com/ollama/ollama/api`. No LLM frameworks.
-- Tests use a fake `llm.Client`. The real model is only used in manual checks.
+- Standard library first. The model client is `github.com/ollama/ollama/api`, the database driver `github.com/jackc/pgx/v5`. No LLM frameworks.
+- Tests use a fake `llm.Client`. The real model is only used in manual checks. The PostgreSQL store has unit tests only; there are no integration tests against a database yet.
 - Version facts, defaults and limits come from primary documentation. Measured numbers come from
   real runs, never from estimates.
 - A JSON schema fixes the shape of a model reply, not its truth. Replies are validated in code.
 - Corpus texts are only open-licence texts, are fetched by script rather than copied into the
   repository, are not edited, and are described in `corpus/ATTRIBUTION.md`.
-- No secrets in files. Plain English in code, comments and docs.
+- No secrets in files. Passwords live only in the git-ignored `.env` and reach programs as environment variables. Plain English in code, comments and docs.

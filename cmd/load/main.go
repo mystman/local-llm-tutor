@@ -15,13 +15,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mystman/local-llm-tutor/internal/llm"
+	"github.com/mystman/local-llm-tutor/internal/pgstore"
 	"github.com/mystman/local-llm-tutor/internal/retrieval"
 )
 
@@ -124,7 +124,7 @@ func load(ctx context.Context, conn *pgx.Conn, tenant string, ix *retrieval.Inde
 		_, err := tx.Exec(ctx,
 			`INSERT INTO chunks (tenant_id, id, file, heading, text, model, embedding)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7::vector)`,
-			tenantID, c.ID, c.File, c.Heading, c.Text, ix.Model, vectorText(ix.Vectors[i]))
+			tenantID, c.ID, c.File, c.Heading, c.Text, ix.Model, pgstore.VectorText(ix.Vectors[i]))
 		if err != nil {
 			return 0, fmt.Errorf("chunk %s: %w", c.ID, err)
 		}
@@ -151,21 +151,4 @@ func onlyFiles(ix *retrieval.Index, prefix string) *retrieval.Index {
 		}
 	}
 	return out
-}
-
-// vectorText writes v in pgvector's text form, "[x1,x2,...]". Each number gets
-// the fewest digits that read back as the same float32, so the database holds
-// exactly the vector the in-memory index holds.
-func vectorText(v []float32) string {
-	var b strings.Builder
-	b.Grow(len(v) * 12)
-	b.WriteByte('[')
-	for i, x := range v {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(strconv.FormatFloat(float64(x), 'g', -1, 32))
-	}
-	b.WriteByte(']')
-	return b.String()
 }
