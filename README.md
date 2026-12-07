@@ -191,7 +191,7 @@ go vet ./...
 go test -race ./...
 ```
 
-Tests use a fake model client; the real model is only used in the eval and in manual checks. The PostgreSQL store has unit tests only; it was checked by hand against a throwaway database.
+Tests use a fake model client; the real model is only used in the eval and in manual checks. Two tests in `internal/pgstore` also check row-level security against the local database, with School A and School B loaded as above; when no database answers, they are skipped.
 
 ## Roadmap
 

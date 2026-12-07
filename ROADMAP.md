@@ -4,12 +4,14 @@ Planned extensions, in the order they are meant to be done.
 
 ## 1. pgvector instead of the in-memory index
 
+Done (2026-12-07): kept alongside the in-memory index and chosen with `-store pg`; see the README.
+
 Store the chunks and their embeddings in PostgreSQL with the pgvector extension, and search with a SQL query instead of comparing the question with every chunk in Go.
 
 Two made-up tenants share the table and are kept apart by PostgreSQL row-level security: the search query has no tenant filter of its own, and the database still returns only the asking tenant's chunks.
 
-- Shows: the same eval on a different store, so the retrieval results can be compared directly. At 363 chunks no speed gain is expected; this is not measured yet.
-- Shows also: why the service connects with a role that neither owns the table nor bypasses row-level security, why the tenant is set per transaction when connections are pooled, and what happens to filtering once an approximate (HNSW) index is added.
+- Shows: the scores match the in-memory index up to rounding (pgvector sums in single precision), so the eval was not repeated on this store. Speed was not measured; at a few hundred chunks no gain is expected.
+- Shows also: why the service connects with a role that neither owns the table nor bypasses row-level security, why the tenant is set per transaction when connections are pooled, and what happens to filtering once an approximate (HNSW) index is added. With the HNSW index in place, the planner still picks the tenant's rows through the primary key and compares them exactly, so no rows are lost; the search turns on `hnsw.iterative_scan` for the case where it would use the index.
 - Needs: a PostgreSQL server with pgvector (Homebrew or a container). The `-min-score` threshold can stay as it is: the embeddings have length 1, so pgvector's inner product operator gives the same score, only with its sign flipped.
 - Check before starting: how the row-level security policy behaves when no tenant is set, and how the tenant is passed to the database as a query parameter.
 

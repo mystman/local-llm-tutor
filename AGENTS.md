@@ -93,7 +93,7 @@ the fetched corpus contains upstream Go files that are not ours.
 ## Conventions
 
 - Standard library first. The model client is `github.com/ollama/ollama/api`, the database driver `github.com/jackc/pgx/v5`. No LLM frameworks.
-- Tests use a fake `llm.Client`. The real model is only used in manual checks. The PostgreSQL store has unit tests only; there are no integration tests against a database yet.
+- Tests use a fake `llm.Client`. The real model is only used in manual checks. `internal/pgstore/db_test.go` reads the local database as `tutor_app` (password from the environment or `.env`) and checks row-level security; it needs School A and School B loaded, and is skipped when no database answers.
 - Version facts, defaults and limits come from primary documentation. Measured numbers come from
   real runs, never from estimates.
 - A JSON schema fixes the shape of a model reply, not its truth. Replies are validated in code.
