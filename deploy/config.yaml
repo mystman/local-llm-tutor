@@ -1,0 +1,18 @@
+# The addresses the tutor and the load Jobs connect to, in one place. The pods
+# read them with envFrom; the database addresses reach the -db flag through
+# $(VAR) in args. No passwords here: they are in the Secret tutor-db.
+#
+# A pod reads these values only when it starts: after a change, restart the
+# tutor (kubectl rollout restart) and run the Jobs again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tutor-config
+  namespace: tutor
+data:
+  # The full name on purpose: see ollama.yaml.
+  OLLAMA_HOST: http://ollama.tutor.svc.cluster.local:11434
+  # The tutor reads as tutor_app.
+  APP_DB_URL: postgres://tutor_app@postgres:5432/tutor?sslmode=disable
+  # The load Jobs write as tutor_owner.
+  LOAD_DB_URL: postgres://tutor_owner@postgres:5432/tutor?sslmode=disable

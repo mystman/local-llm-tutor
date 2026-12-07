@@ -1,0 +1,262 @@
+# Two Jobs fill the database, one per tenant: School A gets the whole book,
+# School B only plugins/extending/. Each Job fetches the book itself, embeds it
+# through Ollama and writes as tutor_owner. A Job replaces its tenant's chunks,
+# so running it again is safe; scripts/kind-deploy.sh deletes the old Jobs
+# first, because a Job's pod template cannot be changed.
+#
+# In each pod, in order:
+#   fetch-book         git: the book at the pinned commit into the emptyDir
+#                      (the same steps as scripts/fetch-corpus.sh)
+#   wait-for-postgres  until PostgreSQL accepts TCP connections, which happens
+#                      only after its init files ran (see postgres.yaml)
+#   load               cmd/load; the index file is built in the emptyDir and
+#                      is lost with the pod
+#
+# The ConfigMap corpus holds the repository, the commit and files.txt;
+# scripts/kind-deploy.sh makes it from scripts/fetch-corpus.sh and corpus/.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: load-school-a
+  namespace: tutor
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: load
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-book
+          image: docker.io/alpine/git:2.56.1
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              git init -q /work/book
+              cd /work/book
+              git remote add origin "$REPO_URL"
+              git sparse-checkout set --cone docs/book/src
+              git fetch -q --depth 1 origin "$COMMIT"
+              git checkout -q --detach FETCH_HEAD
+          env:
+            - name: HOME
+              value: /work
+            - name: REPO_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: corpus
+                  key: repo
+            - name: COMMIT
+              valueFrom:
+                configMapKeyRef:
+                  name: corpus
+                  key: commit
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+        - name: wait-for-postgres
+          image: docker.io/pgvector/pgvector:0.8.7-pg19-trixie
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U postgres -q; do echo waiting for postgres; sleep 2; done"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            runAsUser: 999 # the image's postgres user
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: load
+          image: localhost/local-llm-tutor:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/load"]
+          args:
+            - -tenant=School A
+            - -db=$(LOAD_DB_URL)
+            - -src=/work/book/docs/book/src
+            - -manifest=/corpus/files.txt
+            - -index=/work/index.json
+          envFrom:
+            - configMapRef:
+                name: tutor-config
+          env:
+            - name: TUTOR_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tutor-db
+                  key: TUTOR_OWNER_PASSWORD
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: corpus
+              mountPath: /corpus
+              readOnly: true
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: corpus
+          configMap:
+            name: corpus
+            items:
+              - key: files.txt
+                path: files.txt
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: load-school-b
+  namespace: tutor
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: load
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-book
+          image: docker.io/alpine/git:2.56.1
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              git init -q /work/book
+              cd /work/book
+              git remote add origin "$REPO_URL"
+              git sparse-checkout set --cone docs/book/src
+              git fetch -q --depth 1 origin "$COMMIT"
+              git checkout -q --detach FETCH_HEAD
+          env:
+            - name: HOME
+              value: /work
+            - name: REPO_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: corpus
+                  key: repo
+            - name: COMMIT
+              valueFrom:
+                configMapKeyRef:
+                  name: corpus
+                  key: commit
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+        - name: wait-for-postgres
+          image: docker.io/pgvector/pgvector:0.8.7-pg19-trixie
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U postgres -q; do echo waiting for postgres; sleep 2; done"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            runAsUser: 999 # the image's postgres user
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: load
+          image: localhost/local-llm-tutor:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/load"]
+          args:
+            - -tenant=School B
+            - -prefix=plugins/extending/
+            - -db=$(LOAD_DB_URL)
+            - -src=/work/book/docs/book/src
+            - -manifest=/corpus/files.txt
+            - -index=/work/index.json
+          envFrom:
+            - configMapRef:
+                name: tutor-config
+          env:
+            - name: TUTOR_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tutor-db
+                  key: TUTOR_OWNER_PASSWORD
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: corpus
+              mountPath: /corpus
+              readOnly: true
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: corpus
+          configMap:
+            name: corpus
+            items:
+              - key: files.txt
+                path: files.txt

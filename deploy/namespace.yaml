@@ -1,0 +1,7 @@
+# Everything of the tutor lives in this namespace. scripts/kind-deploy.sh
+# applies the files of deploy/ in order and creates the Secret and the
+# ConfigMaps they read.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tutor

@@ -35,10 +35,13 @@ One HTML page served by the service, so a question can be tried from a browser w
 
 ## 4. Kind cluster
 
-Run the service in a local Kind cluster, with Ollama still running on the host.
+Done (2026-12-08): `scripts/kind-deploy.sh` and `scripts/kind-delete.sh`, the manifests in `deploy/`, the image from `Containerfile`; see the README.
 
-- Shows: packaging the service (image, Deployment, Service, probes) and how a pod reaches a model server outside the cluster.
-- Open question: how a pod reaches Ollama on the host on this machine. To be checked before starting.
+Everything except Ollama runs in a local Kind cluster on Podman: PostgreSQL, two Jobs that load the tenants' chunks, and the service with `-store pg`. Ollama stays on the host.
+
+- Shows: packaging the service (image, Deployment, Service, probes), PostgreSQL as a StatefulSet with its schema run on the first start, start-up order without a dependsOn (initContainers and readiness), and how a pod reaches a model server outside the cluster.
+- The answer to the open question: a pod reaches Ollama through `host.containers.internal`, which Podman's gvproxy forwards to the host's 127.0.0.1, behind an ExternalName Service. The full Service name is needed, because Ollama on 127.0.0.1 answers 403 to a Host header such as `ollama`.
+- Needs: Podman, kind and kubectl. No registry: the image is built locally and copied into the cluster.
 
 ## 5. Keycloak sign-in
 

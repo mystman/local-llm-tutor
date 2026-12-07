@@ -44,7 +44,8 @@ one of the things the eval tests.
 - Go 1.27.4 or later.
 - Ollama, with `qwen3:8b` (5.2 GB) and `embeddinggemma-2:270m` (under 0.4 GB).
 - git, to fetch the corpus.
-- Podman, only for the optional PostgreSQL store.
+- Podman, only for the optional PostgreSQL store and the Kind cluster.
+- kind and kubectl, only for the optional Kind cluster.
 
 Developed and measured on an Apple M2 Pro with 32 GB of memory. Other machines that run Ollama
 should work, but none were tried.
@@ -66,7 +67,8 @@ Or open `http://127.0.0.1:8080/` in a browser: a form that asks through `/jobs` 
 The first start embeds all chunks, which took about 16 seconds on the machine above. Ollama is
 reached at `OLLAMA_HOST`, or at its default local address.
 
-Flags of `cmd/tutor`: `-timeout` (default 60s, covers search, model call and retry together),
+Flags of `cmd/tutor`: `-addr` (default 127.0.0.1:8080, reachable only from this machine),
+`-timeout` (default 60s, covers search, model call and retry together),
 `-top-k` (5), `-min-score` (0.70), `-index`, `-src`, `-manifest`. The 0.70 threshold is the
 value the eval below supports. `-store pg` and `-db` select the PostgreSQL store below.
 
@@ -91,6 +93,23 @@ curl -s -X POST localhost:8080/ask -H 'X-Tenant: School A' -d '{"question":"What
 - The loader takes the vectors from the same index file as the in-memory store. pgvector's `<#>` gives the negative inner product, so the scores match the in-memory ones up to rounding and `-min-score` keeps its meaning.
 - School B holds only the 38 chunks under `plugins/extending/`. Asked "What is a controller?", School A's best chunk scored 0.739 and the question went to the model; School B's best scored 0.677 and was refused by the threshold, with no model call (2026-12-07).
 
+## Kind cluster (optional)
+
+Everything except Ollama can also run in a local [Kind](https://kind.sigs.k8s.io) cluster on Podman: PostgreSQL, two Jobs that load School A and School B, and the tutor with `-store pg`. The image is built locally and copied into the cluster, so no registry is needed. Nothing from the PostgreSQL store above is needed: the first deploy makes the database passwords at random and keeps them only in the cluster, in the Secret `tutor-db`.
+
+```sh
+bash scripts/kind-deploy.sh      # the cluster, the image, PostgreSQL, the two load Jobs, the tutor; safe to run again
+kubectl --context kind-tutor -n tutor port-forward service/tutor 8081:8080
+curl -s -X POST localhost:8081/ask -H 'X-Tenant: School A' -d '{"question":"What is a controller?"}'
+bash scripts/kind-delete.sh      # deletes the cluster with its data
+```
+
+- Ollama stays on the Mac. Pods reach it through the Service `ollama` (type ExternalName), which points to `host.containers.internal`; Podman's network proxy forwards that address to the Mac's 127.0.0.1. Clients use the full name `ollama.tutor.svc.cluster.local`: Ollama listening on 127.0.0.1 accepts only local-looking Host headers, and the short name `ollama` got 403 (Ollama 0.40.21, 2026-12-07).
+- PostgreSQL is a StatefulSet with a 1 GiB volume. The schema files in `db/` run on its first start; after a schema change, delete the volume claim or the cluster.
+- Each load Job fetches the book at the pinned commit with git, embeds it through Ollama and writes as `tutor_owner`. The Jobs run again on every deploy and give the same counts as the local loader: 361 chunks for School A, 38 for School B.
+- The tutor runs as one replica, because jobs live in its memory. Liveness checks `/healthz`, readiness `/readyz`; neither checks Ollama. With PostgreSQL stopped, the tutor left the Service after about 15 seconds and came back when the database did, without a restart (2026-12-07).
+- The manifests are in `deploy/`, the addresses in `deploy/config.yaml`. The deploy script makes the ConfigMaps from `db/`, `corpus/files.txt` and the commit in `scripts/fetch-corpus.sh`, so nothing is written twice. Later deploys keep the Secret, because the database was created with its passwords.
+
 ## API
 
 `POST /ask` with `{"question": "..."}`, at most 1,000 characters. The response:
@@ -112,6 +131,8 @@ curl -s -X POST localhost:8080/ask -H 'X-Tenant: School A' -d '{"question":"What
 | 504 | the deadline passed before search or model finished |
 
 Every response carries an `X-Request-ID` header that also appears in the logs.
+
+`GET /healthz` returns 200 while the service runs. `GET /readyz` returns 200, or 503 when the database does not answer; with the in-memory store it is always 200. Neither needs `X-Tenant`.
 
 A question can also run as a job, for answers that take longer than a client wants to wait. `POST /jobs` takes the same body, checks it at once (400 as above), and returns `202` with `{"id": "...", "state": "running"}` and a `Location` header. `GET /jobs/{id}` returns the state, `running`, `done` or `failed`, and once the job has finished, `result`: the body `/ask` would have returned. Jobs are kept in memory: they are lost when the service stops, and deleted 10 minutes after they finish. With `-store pg`, a job is visible only to the tenant that started it; for any other it is 404.
 
@@ -180,12 +201,14 @@ a rate, on 29 questions and one model.
 | `internal/retrieval/` | chunking, the embedding index, search |
 | `internal/pgstore/` | search in PostgreSQL, tenant lookup |
 | `internal/tenant/` | the request's tenant in its context |
-| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the web form, the `X-Tenant` check, input checks, error mapping |
+| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the web form, the `X-Tenant` check, the `/healthz` and `/readyz` probes, input checks, error mapping |
 | `internal/eval/` | question set, checks and metrics |
 | `eval/` | the questions and the injection test document |
 | `db/` | the PostgreSQL schema: tables, roles, row-level security, an HNSW index; a demo of which index a tenant's search uses |
 | `corpus/` | the list of book pages used and the attribution; the fetched sources are not committed |
-| `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema |
+| `Containerfile` | the image: the `tutor` and `load` binaries on an empty base, run as a non-root user |
+| `deploy/` | the Kubernetes manifests for the Kind cluster |
+| `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema, Kind deploy and delete |
 
 ## Checks
 

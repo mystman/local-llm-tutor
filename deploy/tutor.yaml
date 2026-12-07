@@ -1,0 +1,107 @@
+# The tutor service with the PostgreSQL store. One replica, because the jobs of
+# POST /jobs live in the process's memory: a second pod would not know them.
+#
+# Probes: /healthz only says the process serves HTTP; /readyz pings the
+# database. Neither checks Ollama. Readiness does not wait for the load Jobs:
+# an empty database is still a working one. scripts/kind-deploy.sh starts the
+# tutor after both Jobs are complete.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tutor
+  namespace: tutor
+spec:
+  replicas: 1
+  # Recreate: the old pod stops before the new one starts, so there are never
+  # two pods with two different sets of jobs.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tutor
+  template:
+    metadata:
+      labels:
+        app: tutor
+    spec:
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The tutor stops at start when the database does not answer, so it
+        # waits here instead of restarting until it does.
+        - name: wait-for-postgres
+          image: docker.io/pgvector/pgvector:0.8.7-pg19-trixie
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U postgres -q; do echo waiting for postgres; sleep 2; done"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            runAsUser: 999 # the image's postgres user
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: tutor
+          image: localhost/local-llm-tutor:dev
+          imagePullPolicy: IfNotPresent
+          args:
+            - -store=pg
+            - -addr=:8080
+            - -db=$(APP_DB_URL)
+          envFrom:
+            - configMapRef:
+                name: tutor-config
+          env:
+            - name: TUTOR_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tutor-db
+                  key: TUTOR_APP_PASSWORD
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            # /readyz gives the database ping 2 s.
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tutor
+  namespace: tutor
+spec:
+  selector:
+    app: tutor
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

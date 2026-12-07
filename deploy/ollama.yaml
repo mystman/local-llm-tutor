@@ -1,0 +1,20 @@
+# Ollama stays on the Mac. This Service gives it a name in the cluster; moving
+# Ollama into the cluster later changes only this file.
+#
+# On Kind with Podman (podman machine), host.containers.internal is answered
+# by gvproxy's DNS with an address that gvproxy forwards to the Mac's
+# 127.0.0.1, where Ollama listens.
+#
+# Clients must use the full name, ollama.tutor.svc.cluster.local, which is
+# what OLLAMA_HOST in config.yaml holds. Ollama listening on 127.0.0.1
+# accepts only some Host headers (allowedHost in its server/routes.go):
+# localhost, loopback and private addresses, and names ending in .localhost,
+# .local or .internal. Plain "ollama" gets 403; ".cluster.local" passes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: tutor
+spec:
+  type: ExternalName
+  externalName: host.containers.internal

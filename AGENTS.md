@@ -16,7 +16,7 @@ project, not a product.
 | `cmd/tutor/` | the HTTP service |
 | `cmd/eval/` | the eval runner: retrieval only, the full service, or the chat model alone; prints a Markdown report |
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
-| `internal/server/` | HTTP handlers (`/ask`, `/jobs`), the in-memory job store, the web form (`form.html`, embedded and served at `GET /` outside the tenant check by `WithPage`), input checks, error mapping |
+| `internal/server/` | HTTP handlers (`/ask`, `/jobs`), the in-memory job store, the web form (`form.html`, embedded and served at `GET /` outside the tenant check by `WithPage`), the probes (`/healthz`, `/readyz` with a database ping, also outside the tenant check, by `WithProbes`), input checks, error mapping |
 | `internal/eval/` | reads the question set, checks chunks and answers against it, and counts the results (hit rate, threshold sweep, summary) |
 | `eval/` | `questions.json`: 29 labelled questions (18 answerable, 2 injection tests, 5 near-miss, 4 off-topic); `injection.md`: a test document with injected instructions, indexed only by the eval |
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
@@ -28,8 +28,10 @@ project, not a product.
 | `db/` | the schema, applied in name order: `001_init.sql` (extension, tables), `002_roles.sql` (`tutor_owner`, `tutor_app`), `003_rls.sql` (row-level security on `chunks`), `004_hnsw.sql` (an HNSW index on the vectors, practice only); `demo_hnsw_filter.sql` shows which index a School B search uses and is not applied by the script |
 | `.cache/` | the saved embedding index, ignored by git |
 | `corpus/` | the list of corpus files, the attribution, and the fetched book sources (ignored by git) |
-| `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh`, `run-eval.sh` (the four eval runs one after the other, reports in `.cache/eval-runs/`), `setup-postgres.sh` (the Podman container; passwords in `.env`), `apply-schema.sh` (builds the `tutor` database from `db/`; `--reset` rebuilds) |
-| `.env` | database passwords written by `setup-postgres.sh`, ignored by git |
+| `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh`, `run-eval.sh` (the four eval runs one after the other, reports in `.cache/eval-runs/`), `setup-postgres.sh` (the Podman container; passwords in `.env`), `apply-schema.sh` (builds the `tutor` database from `db/`; `--reset` rebuilds), `kind-deploy.sh` and `kind-delete.sh` (the Kind cluster) |
+| `Containerfile` | the image: `tutor` and `load`, static, on `scratch`, user 65532 |
+| `deploy/` | Kubernetes manifests for Kind: namespace, `config.yaml` (Ollama and database addresses), PostgreSQL StatefulSet, the `ollama` ExternalName Service, the two load Jobs, the tutor Deployment and Service |
+| `.env` | database passwords written by `setup-postgres.sh`, ignored by git; the Kind cluster does not use it |
 | `.tmp/` | local scratch notes, ignored by git |
 
 ## Run
@@ -63,7 +65,17 @@ bash scripts/apply-schema.sh        # --reset deletes the database and its roles
 
 The schema files run once each and are not tracked: after a new file in `db/`, rebuild with `apply-schema.sh --reset` and load the chunks again. `CREATE EXTENSION vector` needs a superuser, so `apply-schema.sh` runs the files as `postgres`.
 
-The service listens on `127.0.0.1:8080` and talks to Ollama at `OLLAMA_HOST`, or the default local
+The Kind cluster (optional) needs Podman, kind and kubectl; Ollama stays on the host. The first deploy makes the database passwords at random and keeps them only in the Secret `tutor-db`; later deploys leave it alone, because the database was created with them:
+
+```
+bash scripts/kind-deploy.sh         # cluster "tutor", image, PostgreSQL, the two load Jobs, the tutor with -store pg; safe to run again
+kubectl --context kind-tutor -n tutor port-forward service/tutor 8081:8080
+bash scripts/kind-delete.sh         # deletes the cluster and its data
+```
+
+No registry: the script builds with Podman and copies the image in with `kind load image-archive`; the tag is `:dev`, not `:latest`, so the kubelet does not try to pull it. Pods reach Ollama through the ExternalName Service `ollama` (to `host.containers.internal`, which Podman's gvproxy forwards to the host's 127.0.0.1). `OLLAMA_HOST` must be the full name `ollama.tutor.svc.cluster.local`: Ollama on 127.0.0.1 checks the Host header and answers 403 to a bare `ollama` (`allowedHost` in its `server/routes.go`; names ending in `.local` pass). The Jobs and the tutor wait for PostgreSQL in an initContainer with `pg_isready`; the image runs the schema files on a socket-only server, so TCP answers only after them.
+
+The service listens on `127.0.0.1:8080` (`-addr` changes it; the pod uses `:8080`) and talks to Ollama at `OLLAMA_HOST`, or the default local
 address. The models are `qwen3:8b` (chat) and `embeddinggemma-2:270m` (embeddings). On the first
 start it embeds all chunks and saves the index to `.cache/index.json`, which takes about 16 s on
 an Apple M2 Pro; later starts load the file, and rebuild it when the model or the corpus changes.
@@ -102,4 +114,5 @@ the fetched corpus contains upstream Go files that are not ours.
 - A JSON schema fixes the shape of a model reply, not its truth. Replies are validated in code.
 - Corpus texts are only open-licence texts, are fetched by script rather than copied into the
   repository, are not edited, and are described in `corpus/ATTRIBUTION.md`.
-- No secrets in files. Passwords live only in the git-ignored `.env` and reach programs as environment variables. Plain English in code, comments and docs.
+- No secrets in files. Passwords live only in the git-ignored `.env` (local) or the Secret `tutor-db` (Kind) and reach programs as environment variables. Plain English in code, comments and docs.
+- Try changes to the Kind scripts or manifests on a throwaway cluster, so the user's cluster and `~/.kube/config` stay untouched: `TUTOR_KIND_CLUSTER=tutor-test KUBECONFIG=<a scratch file> bash scripts/kind-deploy.sh`, then `kind-delete.sh` with the same two variables.

@@ -1,0 +1,112 @@
+# PostgreSQL with pgvector, one instance, its data on a PersistentVolume.
+#
+# On the first start (empty volume) the image runs the files of
+# /docker-entrypoint-initdb.d in name order, as the superuser, in the database
+# POSTGRES_DB: here db/001 to db/004 from the ConfigMap postgres-init. The
+# files run once; after a schema change, delete the PVC and load again.
+#
+# While the files run, the image's temporary server listens only on its Unix
+# socket (listen_addresses=''), so a TCP connection from another pod means the
+# schema is done. The Jobs and the tutor wait for that.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: tutor
+spec:
+  # Headless: the StatefulSet's governing Service; the name resolves to the pod.
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: tutor
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      securityContext:
+        # The image's own postgres user, so the entrypoint needs no root to
+        # switch users.
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/pgvector/pgvector:0.8.7-pg19-trixie
+          env:
+            - name: POSTGRES_DB
+              value: tutor
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tutor-db
+                  key: POSTGRES_PASSWORD
+            # Read by db/002_roles.sql with \getenv when it creates the roles.
+            - name: TUTOR_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tutor-db
+                  key: TUTOR_OWNER_PASSWORD
+            - name: TUTOR_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tutor-db
+                  key: TUTOR_APP_PASSWORD
+          ports:
+            - name: postgres
+              containerPort: 5432
+          # Over TCP, so it fails while the init files still run.
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "tutor", "-q"]
+            periodSeconds: 5
+          # No liveness probe: during the first start the server does not
+          # answer TCP for a while, and a restart then would leave the schema
+          # half built.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            # The image keeps its data below this path (PGDATA is
+            # /var/lib/postgresql/19/docker).
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        # No storageClassName: the cluster's default, local-path in Kind.
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

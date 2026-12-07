@@ -57,6 +57,7 @@ func run() error {
 	indexPath := flag.String("index", ".cache/index.json", "where the embedding index is saved")
 	store := flag.String("store", "memory", "where to search: memory (the index file) or pg (PostgreSQL; every request needs an X-Tenant header)")
 	dbURL := flag.String("db", "postgres://tutor_app@127.0.0.1:5432/tutor?sslmode=disable", "database for -store pg; the password is read from TUTOR_APP_PASSWORD")
+	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on; the default answers only on this machine, a pod uses :8080")
 	flag.Parse()
 	switch {
 	case *store != "memory" && *store != "pg":
@@ -83,6 +84,7 @@ func run() error {
 
 	var searcher server.Searcher
 	var tenants server.TenantLookup // only the pg store has tenants
+	var ready server.ReadyCheck     // only the pg store has something to check
 	switch *store {
 	case "memory":
 		ix, err := loadIndex(logger, embedder, *src, *manifest, *indexPath)
@@ -98,6 +100,7 @@ func run() error {
 		defer pool.Close()
 		searcher = pgstore.Searcher{Pool: pool, Embedder: embedder}
 		tenants = pgstore.Tenants{Pool: pool}.ID
+		ready = pool.Ping
 		logger.Info("store ready", "store", "pg")
 	}
 
@@ -109,13 +112,13 @@ func run() error {
 	if tenants != nil {
 		handler = server.RequireTenant(handler, tenants, logger)
 	}
-	handler = server.WithPage(handler) // the web form, outside the tenant check
+	handler = server.WithPage(handler)                  // the web form, outside the tenant check
+	handler = server.WithProbes(handler, ready, logger) // /healthz and /readyz, also outside it
 
-	// Local only: the service answers on this machine and nowhere else.
 	// No WriteTimeout on purpose: a model call can take tens of seconds.
 	// The per-request timeout belongs in the handler, as a context deadline.
 	srv := &http.Server{
-		Addr:              "127.0.0.1:8080",
+		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
