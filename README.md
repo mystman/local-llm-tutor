@@ -179,7 +179,7 @@ a rate, on 29 questions and one model.
 | `internal/server/` | the `/ask` handler, the `X-Tenant` check, input checks, error mapping |
 | `internal/eval/` | question set, checks and metrics |
 | `eval/` | the questions and the injection test document |
-| `db/` | the PostgreSQL schema: tables, roles, row-level security |
+| `db/` | the PostgreSQL schema: tables, roles, row-level security, an HNSW index; a demo of which index a tenant's search uses |
 | `corpus/` | the list of book pages used and the attribution; the fetched sources are not committed |
 | `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema |
 

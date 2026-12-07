@@ -54,6 +54,14 @@ func (s Searcher) Search(ctx context.Context, question string, k int) ([]retriev
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
 		return nil, fmt.Errorf("set tenant: %w", err)
 	}
+	// If the planner uses the HNSW index (db/004_hnsw.sql), row-level security
+	// drops the other tenants' rows only after the index has picked its
+	// candidates, so fewer than k could come back. An iterative scan keeps
+	// searching until k rows are left, in exact distance order. On any other
+	// plan it does nothing.
+	if _, err := tx.Exec(ctx, `SET LOCAL hnsw.iterative_scan = strict_order`); err != nil {
+		return nil, fmt.Errorf("set iterative scan: %w", err)
+	}
 	// No tenant condition here: row-level security adds it. <#> is the negative
 	// inner product, so minus it is the score the in-memory index computes.
 	rows, err := tx.Query(ctx, `

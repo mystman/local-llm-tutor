@@ -25,7 +25,7 @@ project, not a product.
 | `cmd/load/` | loads the chunks and vectors of the index file into PostgreSQL for one tenant (`-tenant`, `-prefix`), replacing that tenant's chunks |
 | `internal/pgstore/` | the PostgreSQL store: search (implements `server.Searcher`), tenant lookup, vectors as pgvector text |
 | `internal/tenant/` | carries the request's tenant ID in its context |
-| `db/` | the schema, applied in name order: `001_init.sql` (extension, tables), `002_roles.sql` (`tutor_owner`, `tutor_app`), `003_rls.sql` (row-level security on `chunks`) |
+| `db/` | the schema, applied in name order: `001_init.sql` (extension, tables), `002_roles.sql` (`tutor_owner`, `tutor_app`), `003_rls.sql` (row-level security on `chunks`), `004_hnsw.sql` (an HNSW index on the vectors, practice only); `demo_hnsw_filter.sql` shows which index a School B search uses and is not applied by the script |
 | `.cache/` | the saved embedding index, ignored by git |
 | `corpus/` | the list of corpus files, the attribution, and the fetched book sources (ignored by git) |
 | `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh`, `run-eval.sh` (the four eval runs one after the other, reports in `.cache/eval-runs/`), `setup-postgres.sh` (the Podman container; passwords in `.env`), `apply-schema.sh` (builds the `tutor` database from `db/`; `--reset` rebuilds) |
