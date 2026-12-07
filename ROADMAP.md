@@ -17,10 +17,12 @@ Two made-up tenants share the table and are kept apart by PostgreSQL row-level s
 
 ## 2. Long calls as jobs
 
-`POST /ask` would return a job ID at once, and the answer would be fetched later with a second request.
+Done (2026-12-07): `POST /jobs` and `GET /jobs/{id}` next to `/ask`, which stays as it is because the eval reads its answer directly; see the README.
+
+`POST /jobs` returns a job ID at once, and the answer is fetched later with `GET /jobs/{id}`.
 
 - Shows: how to handle calls that take longer than a request should. In the eval, the median answer took 14 to 20 seconds depending on the run, and the slowest took 94 seconds, longer than the 60 second default timeout.
-- Needs: nothing outside Go. Open questions: where job state lives, how long it is kept, and what happens to jobs when the service restarts.
+- Needs: nothing outside Go. Job state lives in memory and is lost when the service restarts; a finished job is kept for 10 minutes; with `-store pg` a job is visible only to the tenant that started it.
 
 ## 3. A simple web form
 

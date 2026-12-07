@@ -16,7 +16,7 @@ project, not a product.
 | `cmd/tutor/` | the HTTP service |
 | `cmd/eval/` | the eval runner: retrieval only, the full service, or the chat model alone; prints a Markdown report |
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
-| `internal/server/` | HTTP handlers, input checks, error mapping |
+| `internal/server/` | HTTP handlers (`/ask`, `/jobs`), the in-memory job store, input checks, error mapping |
 | `internal/eval/` | reads the question set, checks chunks and answers against it, and counts the results (hit rate, threshold sweep, summary) |
 | `eval/` | `questions.json`: 29 labelled questions (18 answerable, 2 injection tests, 5 near-miss, 4 off-topic); `injection.md`: a test document with injected instructions, indexed only by the eval |
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
@@ -76,6 +76,8 @@ into the prompt, and the reply must cite only chunks that were in the prompt (on
 and `top_score`. `-min-score` defaults to 0.70. In the eval the threshold stopped the off-topic
 questions and the chat model refused the near-miss ones; the score ranges of near-miss and
 answerable questions overlap, so the threshold alone cannot separate them.
+
+`POST /jobs` runs the same steps (`Server.answer`) in a goroutine and returns 202 with a job ID at once; `GET /jobs/{id}` returns `running`, `done` or `failed`, and the `/ask` body as `result`. The job's context is `context.WithoutCancel` of the request, so it keeps the tenant but not the request's end, with the same `-timeout`. Jobs live in a map in memory, are lost on restart, are deleted 10 minutes after they finish, and are visible only to the tenant that started them (404 otherwise).
 
 With `-store pg` the same steps run, but the search is one SQL query. `server.RequireTenant` reads `X-Tenant`, looks the name up in `tenants` (400 when missing or unknown) and puts the tenant ID in the request context. `pgstore.Searcher` opens a transaction, sets the tenant with `set_config('app.tenant_id', $1, true)`, and orders by `embedding <#> $1`; the query has no tenant condition, because row-level security adds it. A context without a tenant is an error (`pgstore.ErrNoTenant`), not an empty result. The service connects as `tutor_app` (read only, not the owner, no `BYPASSRLS`); the loader as `tutor_owner`, and it also sets the tenant, because the policy is forced. Scores match the in-memory index up to rounding: pgvector sums in single precision, Go in double.
 

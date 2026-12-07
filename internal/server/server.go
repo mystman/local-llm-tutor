@@ -36,13 +36,16 @@ type Server struct {
 	searcher Searcher
 	logger   *slog.Logger
 	cfg      Config
+	jobs     *jobStore
 }
 
 // New returns the HTTP handler for the whole service.
 func New(client llm.Client, searcher Searcher, logger *slog.Logger, cfg Config) http.Handler {
-	s := &Server{client: client, searcher: searcher, logger: logger, cfg: cfg}
+	s := &Server{client: client, searcher: searcher, logger: logger, cfg: cfg, jobs: newJobStore()}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /ask", s.handleAsk)
+	mux.HandleFunc("POST /jobs", s.handleCreateJob)
+	mux.HandleFunc("GET /jobs/{id}", s.handleGetJob)
 	return mux
 }

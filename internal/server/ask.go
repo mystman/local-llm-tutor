@@ -64,38 +64,55 @@ type askResponse struct {
 //	503  the Ollama server cannot be reached
 //	504  the deadline passed before the search or the model finished
 func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
 	id := newRequestID()
 	w.Header().Set("X-Request-ID", id) // the caller can quote it
 	log := s.logger.With("request_id", id)
 	log.Info("request received", "remote", r.RemoteAddr)
 
+	question, ok := readQuestion(w, r, log)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
+	defer cancel()
+	if status, body := s.answer(ctx, log, question); status != 0 {
+		writeJSON(w, status, body)
+	}
+}
+
+// readQuestion reads and checks the question of a /ask or /jobs request. On a
+// bad request it answers 400 itself and returns false.
+func readQuestion(w http.ResponseWriter, r *http.Request, log *slog.Logger) (string, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	var req askRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		reject(w, log, `request body must be JSON like {"question": "..."}`)
-		return
+		return "", false
 	}
 
 	question := strings.TrimSpace(req.Question)
 	switch {
 	case question == "":
 		reject(w, log, "question is empty")
-		return
+		return "", false
 	case utf8.RuneCountInString(question) > maxQuestionRunes:
 		reject(w, log, fmt.Sprintf("question is longer than %d characters", maxQuestionRunes))
-		return
+		return "", false
 	}
 	log.Info("question accepted", "question_chars", utf8.RuneCountInString(question))
+	return question, true
+}
 
-	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
-	defer cancel()
-
+// answer searches and calls the model for one question, within the deadline of
+// ctx, and returns the HTTP status and body of the result: the statuses of
+// handleAsk from 200 on. Status 0 means the caller left and nobody waits for
+// an answer.
+func (s *Server) answer(ctx context.Context, log *slog.Logger, question string) (int, any) {
+	start := time.Now()
 	searchStart := time.Now()
 	hits, err := s.searcher.Search(ctx, question, s.cfg.TopK)
 	if err != nil {
-		upstreamError(w, log, "search", err)
-		return
+		return upstreamError(log, "search", err)
 	}
 	var topScore float64
 	if len(hits) > 0 {
@@ -109,10 +126,9 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	if len(hits) == 0 || topScore < s.cfg.MinScore {
 		log.Info("refused: best passage below the score threshold", "top_score", topScore, "min_score", s.cfg.MinScore,
 			"total_ms", time.Since(start).Milliseconds())
-		writeJSON(w, http.StatusOK, askResponse{
+		return http.StatusOK, askResponse{
 			Answer: refusalText, Sources: []string{}, Confidence: "low", Refused: true, TopScore: topScore,
-		})
-		return
+		}
 	}
 
 	prompt, allowed := buildPrompt(question, hits)
@@ -130,8 +146,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		var err error
 		res, err = s.client.Answer(ctx, prompt, answerSchema)
 		if err != nil {
-			upstreamError(w, log.With("attempts", attempts), "model call", err)
-			return
+			return upstreamError(log.With("attempts", attempts), "model call", err)
 		}
 		log.Info("model replied", "attempt", attempts, "model", res.Model, "duration_ms", res.Duration.Milliseconds())
 		ans, checkErr = parseAnswer(res.Answer)
@@ -154,8 +169,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	)
 	if checkErr != nil {
 		log.Warn("reply failed validation", "error", checkErr)
-		writeError(w, http.StatusBadGateway, "the model did not return a valid answer")
-		return
+		return http.StatusBadGateway, errorBody("the model did not return a valid answer")
 	}
 
 	ans.TopScore = topScore
@@ -166,7 +180,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	} else {
 		log.Info("answered", "sources", len(ans.Sources))
 	}
-	writeJSON(w, http.StatusOK, ans)
+	return http.StatusOK, ans
 }
 
 // reject logs and answers a request that is wrong before any search or model call.
@@ -175,22 +189,24 @@ func reject(w http.ResponseWriter, log *slog.Logger, msg string) {
 	writeError(w, http.StatusBadRequest, msg)
 }
 
-// upstreamError turns a failed search or model call into an HTTP answer. what
-// names the step ("search" or "model call") for the message and the log.
-func upstreamError(w http.ResponseWriter, log *slog.Logger, what string, err error) {
+// upstreamError turns a failed search or model call into an HTTP status and
+// body. what names the step ("search" or "model call") for the message and the
+// log. Status 0 means the caller left.
+func upstreamError(log *slog.Logger, what string, err error) (int, any) {
 	log = log.With("step", what, "error", err)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		log.Warn("step timed out")
-		writeError(w, http.StatusGatewayTimeout, "the "+what+" took too long")
+		return http.StatusGatewayTimeout, errorBody("the " + what + " took too long")
 	case errors.Is(err, context.Canceled):
 		log.Info("client left, step cancelled") // nobody to answer
+		return 0, nil
 	case errors.Is(err, llm.ErrUnavailable):
 		log.Warn("model server unavailable")
-		writeError(w, http.StatusServiceUnavailable, "the model server is not reachable")
+		return http.StatusServiceUnavailable, errorBody("the model server is not reachable")
 	default:
 		log.Error("step failed")
-		writeError(w, http.StatusBadGateway, "the "+what+" failed")
+		return http.StatusBadGateway, errorBody("the " + what + " failed")
 	}
 }
 
@@ -264,5 +280,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	writeJSON(w, status, errorBody(msg))
+}
+
+func errorBody(msg string) map[string]string {
+	return map[string]string{"error": msg}
 }

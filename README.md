@@ -111,6 +111,8 @@ curl -s -X POST localhost:8080/ask -H 'X-Tenant: School A' -d '{"question":"What
 
 Every response carries an `X-Request-ID` header that also appears in the logs.
 
+A question can also run as a job, for answers that take longer than a client wants to wait. `POST /jobs` takes the same body, checks it at once (400 as above), and returns `202` with `{"id": "...", "state": "running"}` and a `Location` header. `GET /jobs/{id}` returns the state, `running`, `done` or `failed`, and once the job has finished, `result`: the body `/ask` would have returned. Jobs are kept in memory: they are lost when the service stops, and deleted 10 minutes after they finish. With `-store pg`, a job is visible only to the tenant that started it; for any other it is 404.
+
 ## Eval
 
 `eval/questions.json` holds 29 labelled questions:
@@ -176,7 +178,7 @@ a rate, on 29 questions and one model.
 | `internal/retrieval/` | chunking, the embedding index, search |
 | `internal/pgstore/` | search in PostgreSQL, tenant lookup |
 | `internal/tenant/` | the request's tenant in its context |
-| `internal/server/` | the `/ask` handler, the `X-Tenant` check, input checks, error mapping |
+| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the `X-Tenant` check, input checks, error mapping |
 | `internal/eval/` | question set, checks and metrics |
 | `eval/` | the questions and the injection test document |
 | `db/` | the PostgreSQL schema: tables, roles, row-level security, an HNSW index; a demo of which index a tenant's search uses |
