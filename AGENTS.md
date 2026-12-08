@@ -75,7 +75,7 @@ The Kind cluster (optional) needs Podman, kind, kubectl and htpasswd; Ollama sta
 make kind-up                        # cluster "tutor" when missing
 make kind-image                     # builds the image, tags it dev-<start of the image ID>, loads it into the node
 make kind-deploy                    # kind-up, kind-image, Secrets and two ConfigMaps, deletes the old Jobs, one kubectl apply -k, waits; safe to run again
-make kind-forward                   # port-forwards to the tutor (8081) and Dex (5556); Ctrl-C stops both; ends when a pod behind it is replaced
+make kind-forward                   # port-forwards to the tutor (8081) and Dex (5556); a port-forward whose pod was replaced is started again, and requests fail for about 3 s meanwhile; Ctrl-C stops both
 make kind-down                      # deletes the cluster, its data and the passwords
 ```
 

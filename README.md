@@ -111,7 +111,7 @@ kubectl --context kind-tutor -n tutor get secret tutor-dex -o jsonpath='{.data.A
 make kind-down       # deletes the cluster with its data and passwords
 ```
 
-`make kind-up` and `make kind-image` run the first two steps alone: the cluster, and the image built and loaded. A port-forward holds on to one pod: when a deploy replaces the tutor or Dex pod, the next request through it fails, `make kind-forward` stops both and says so, and it has to be started again.
+`make kind-up` and `make kind-image` run the first two steps alone: the cluster, and the image built and loaded. A port-forward holds on to one pod: when a deploy replaces the tutor or Dex pod, requests through it fail for a few seconds (about 3 s in a test, 2026-12-08) while `make kind-forward` starts that port-forward again; after that they go to the new pod.
 
 Then open `http://localhost:8081/` and sign in as `alice@school-a.example` (School A) or `bob@school-b.example` (School B, password in `BOB_PASSWORD`). Use `localhost`, not `127.0.0.1`: Dex sends the browser back to `http://localhost:8081/` only. The `curl` examples above do not work in the cluster, because they carry no token.
 

@@ -10,7 +10,8 @@
 #                               one kubectl apply -k; everything starts at once, and the script
 #                               waits at the end only to report
 #   forward  make kind-forward  the port-forwards to the tutor (8081) and Dex (5556) in this
-#                               terminal; Ctrl-C stops both
+#                               terminal, each started again when its pod is replaced; Ctrl-C
+#                               stops both
 #   down     make kind-down     deletes the cluster with everything in it
 #
 # All steps are safe to run again. The image tag is dev- and the start of the image ID: an
@@ -210,28 +211,39 @@ cmd_deploy() {
   printf "    kubectl --context kind-%s -n %s get secret tutor-dex -o jsonpath='{.data.BOB_PASSWORD}' | base64 -d; echo\n" "$CLUSTER" "$NS"
 }
 
-# forward: both port-forwards in the background of this script. A port-forward to a Service
-# holds on to one pod: when that pod is replaced (a new image, a changed config), the next
-# connection fails and kubectl ends. The other one is then stopped too, and the script says to
-# start it again. Ctrl-C stops both.
+# forward: both port-forwards, each in a loop that starts it again when it ends. A port-forward
+# to a Service holds on to one pod: when that pod is replaced (a new image, a changed config),
+# the next connection through it fails and kubectl ends. The loop starts a new one after 2 s,
+# which finds the new pod; until then requests fail (about 3 s in a test on 2026-12-08).
+# Ctrl-C stops both.
+forward_loop() {
+  local target="$1" ports="$2" child=""
+  # The loop runs in a subshell; on TERM it stops its own kubectl first.
+  trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null; fi; exit 0' TERM
+  while true; do
+    # kubectl itself, not the k function: a function in the background runs in a subshell, and
+    # $! would be the subshell's PID, so killing it would leave kubectl running.
+    kubectl --context "kind-$CLUSTER" -n "$NS" port-forward "$target" "$ports" & child=$!
+    wait "$child" || true
+    child=""
+    say "the port-forward to $target ended; starting it again in 2 s"
+    sleep 2 & wait $! || true
+  done
+}
+
 cmd_forward() {
   need kubectl
   k -n "$NS" get service tutor dex >/dev/null 2>&1 \
     || die "no tutor and dex Services in cluster $CLUSTER; run make kind-deploy first"
-  local tutor_pid dex_pid
-  # kubectl itself, not the k function: a function in the background runs in a subshell, and $!
-  # would be the subshell's PID, so killing it would leave kubectl running.
-  kubectl --context "kind-$CLUSTER" -n "$NS" port-forward service/tutor 8081:8080 & tutor_pid=$!
-  kubectl --context "kind-$CLUSTER" -n "$NS" port-forward service/dex 5556:5556 & dex_pid=$!
+  local tutor_loop dex_loop
+  forward_loop service/tutor 8081:8080 & tutor_loop=$!
+  forward_loop service/dex 5556:5556 & dex_loop=$!
   # The PIDs go into the trap now: the local variables are gone when the EXIT trap runs.
   # shellcheck disable=SC2064
-  trap "kill $tutor_pid $dex_pid 2>/dev/null; cleanup" EXIT
+  trap "kill $tutor_loop $dex_loop 2>/dev/null; cleanup" EXIT
   trap 'exit 130' INT TERM
   say "open http://localhost:8081/ ; Ctrl-C stops both port-forwards"
-  while kill -0 "$tutor_pid" 2>/dev/null && kill -0 "$dex_pid" 2>/dev/null; do
-    sleep 1
-  done
-  die "a port-forward ended; run make kind-forward again"
+  wait
 }
 
 # down: the cluster, with the database, the loaded chunks, the Secrets and the jobs. kind also
