@@ -244,7 +244,7 @@ Tests use a fake model client; the real model is only used in the eval and in ma
 
 ## Roadmap
 
-Planned extensions (pgvector, long calls as jobs, a web form, Kind, sign-in with Dex, an MCP server) are in
+Planned extensions (pgvector, long calls as jobs, a web form, Kind, sign-in with Dex, token usage and traces, an MCP server) are in
 [ROADMAP.md](ROADMAP.md).
 
 ## Licence

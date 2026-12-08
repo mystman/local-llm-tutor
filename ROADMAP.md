@@ -53,7 +53,16 @@ In the Kind cluster, `/ask` and `/jobs` answer only requests with a token from D
 - Shows also: why a browser page signs in with PKCE (it cannot keep a client secret), why the identity provider must allow the page's origin (CORS), and why the issuer is the address the browser uses while the service fetches the signing keys inside the cluster.
 - Needs: Dex in the cluster from item 4, and `github.com/coreos/go-oidc/v3` for the token check. The users are made up and listed in Dex's config; their passwords are made on the first deploy and kept in a Secret.
 
-## 6. An MCP server
+## 6. Token usage and traces
+
+Count the tokens each request uses, per tenant, and trace where its time goes: embedding the question, the search, and the chat call. The service reports both with OpenTelemetry, to a backend in the Kind cluster.
+
+- Shows: what a question costs in tokens and time, per tenant (showback: who used how much, without billing), and what the threshold refusals save, since they never call the chat model. A hosted model's price would appear only as a labelled estimate.
+- Shows also: the OpenTelemetry semantic conventions for generative AI on a real service: a span per model call with its token counts, and totals taken from metrics, not from summed spans. The conventions are still in Development status (checked 2026-12-08).
+- Needs: the token counts Ollama already returns (`prompt_eval_count`, `eval_count`), which the client does not read yet; the OpenTelemetry Go SDK; a backend such as the `grafana/otel-lgtm` image, which is made for development and testing.
+- Check before starting: whether `eval_count` includes qwen3's thinking tokens, whether a Go package carries the new attribute names, and how much memory the backend needs in Kind.
+
+## 7. An MCP server
 
 A second program, `cmd/mcp`, that offers the tutor's question answering as a tool over the Model Context Protocol (MCP), so an MCP host such as a coding agent or a chat app can ask the book a question and get the answer with its sources.
 
