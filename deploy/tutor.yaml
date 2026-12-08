@@ -2,12 +2,13 @@
 # POST /jobs live in the process's memory: a second pod would not know them.
 #
 # Sign-in is on: /ask and /jobs need a token from Dex (dex.yaml), and the
-# tenant comes from it. The three addresses are in config.yaml.
+# tenant comes from it. The three addresses are in config.env.
 #
 # Probes: /healthz only says the process serves HTTP; /readyz pings the
-# database. Neither checks Ollama or Dex. Readiness does not wait for the load Jobs:
-# an empty database is still a working one. scripts/kind-deploy.sh starts the
-# tutor after both Jobs are complete.
+# database. Neither checks Ollama or Dex. Readiness does not wait for the load
+# Jobs: an empty database is still a working one. On a first deploy the tutor
+# can be ready before the Jobs finish, and until then it refuses every
+# question; scripts/kind.sh reports done only after the Jobs.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

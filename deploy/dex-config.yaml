@@ -1,0 +1,49 @@
+# Dex's config, as a template. kustomization.yaml makes the ConfigMap
+# dex-config from this file, with a hash of the content in its name, so a
+# change here starts Dex again on the next apply (with new signing keys: users
+# sign in again).
+#
+# Before Dex starts, the image's entrypoint fills in the getenv parts below
+# with gomplate, so the issuer and the client ID come from tutor-config and are
+# written once. Dex itself does not expand variables in these fields. gomplate
+# reads the comments too, so they must not hold template braces. The password
+# hashes come through hashFromEnv, which Dex reads itself, so they never appear
+# in the filled-in file.
+
+# The address the browser uses (through the port-forward). It is also the iss
+# of every token, which the tutor checks.
+issuer: {{ getenv "OIDC_ISSUER" | required "OIDC_ISSUER is not set" }}
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+  # The form calls the discovery document and the token endpoint from its own
+  # origin; this answers the browser's CORS check.
+  allowedOrigins: ["http://localhost:8081"]
+telemetry:
+  http: 0.0.0.0:5558
+oauth2:
+  skipApprovalScreen: true
+  pkce:
+    enforce: true
+staticClients:
+  # The web form: a public client (code in a browser cannot keep a secret), so
+  # it signs in with PKCE.
+  - id: {{ getenv "OIDC_CLIENT" | required "OIDC_CLIENT is not set" }}
+    name: Tutor web form
+    public: true
+    redirectURIs: ["http://localhost:8081/"]
+enablePasswordDB: true
+# Made-up users. A user signs in with the email; the one group is the tenant,
+# as named in the tenants table.
+staticPasswords:
+  - email: alice@school-a.example
+    username: alice
+    userID: f64d73ee-a49c-4fd8-ba79-0c65843e338d
+    hashFromEnv: ALICE_HASH
+    groups: ["School A"]
+  - email: bob@school-b.example
+    username: bob
+    userID: 60c036bf-a69d-4fe3-a574-474802e22e2a
+    hashFromEnv: BOB_HASH
+    groups: ["School B"]

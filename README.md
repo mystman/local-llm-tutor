@@ -46,6 +46,7 @@ one of the things the eval tests.
 - git, to fetch the corpus.
 - Podman, only for the optional PostgreSQL store and the Kind cluster.
 - kind and kubectl, only for the optional Kind cluster.
+- make, optional: the `Makefile` gives the commands below short names (GNU Make 3.81, as on macOS, is enough).
 
 Developed and measured on an Apple M2 Pro with 32 GB of memory. Other machines that run Ollama
 should work, but none were tried.
@@ -53,10 +54,12 @@ should work, but none were tried.
 ## Quick start
 
 ```sh
-bash scripts/setup-ollama.sh     # installs Ollama with Homebrew if missing, pulls both models; start the server first in another terminal (the script prints the command)
-bash scripts/fetch-corpus.sh     # fetches the Kubebuilder book sources at a pinned commit
-go run ./cmd/tutor               # listens on 127.0.0.1:8080
+make ollama     # installs Ollama with Homebrew if missing, pulls both models; start the server first in another terminal (the script prints the command)
+make corpus     # fetches the Kubebuilder book sources at a pinned commit
+make run        # go run ./cmd/tutor, listens on 127.0.0.1:8080
 ```
+
+`make` alone lists every target. Each one runs one script from `scripts/` or one Go command, so the scripts and commands also work without make.
 
 ```sh
 curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
@@ -79,8 +82,8 @@ value the eval below supports. `-store pg` and `-db` select the PostgreSQL store
 The chunks can also live in PostgreSQL with pgvector, shared by two made-up tenants, School A and School B. Row-level security keeps them apart: the search query has no tenant condition of its own, and the database still returns only the asking tenant's chunks. A request names its tenant in an `X-Tenant` header, a stand-in for sign-in; in the Kind cluster below, the tenant comes from a sign-in instead.
 
 ```sh
-bash scripts/setup-postgres.sh      # PostgreSQL 19 with pgvector 0.8.7 in Podman, on 127.0.0.1:5432; passwords go to .env (git-ignored)
-bash scripts/apply-schema.sh        # builds the tutor database from db/; --reset deletes it and builds it again
+make pg                             # PostgreSQL 19 with pgvector 0.8.7 in Podman, on 127.0.0.1:5432; passwords go to .env (git-ignored)
+make schema                         # builds the tutor database from db/; bash scripts/apply-schema.sh --reset deletes it and builds it again
 (set -a; . ./.env; go run ./cmd/load -tenant "School A")
 (set -a; . ./.env; go run ./cmd/load -tenant "School B" -prefix plugins/extending/)
 (set -a; . ./.env; go run ./cmd/tutor -store pg)
@@ -99,24 +102,27 @@ curl -s -X POST localhost:8080/ask -H 'X-Tenant: School A' -d '{"question":"What
 
 ![The Kind cluster: what runs where, and what waits for what](docs/kind-cluster.svg)
 
-Everything except Ollama can also run in a local [Kind](https://kind.sigs.k8s.io) cluster on Podman: PostgreSQL, two Jobs that load School A and School B, [Dex](https://dexidp.io) for sign-in, and the tutor with `-store pg`. In the cluster only signed-in users can ask, and the tenant comes from the sign-in. The image is built locally and copied into the cluster, so no registry is needed. Nothing from the PostgreSQL store above is needed: the first deploy makes the database passwords and the two users' passwords at random and keeps them only in the cluster, in the Secrets `tutor-db` and `tutor-dex`.
+Everything except Ollama can also run in a local [Kind](https://kind.sigs.k8s.io) cluster on Podman: PostgreSQL, two Jobs that load School A and School B, [Dex](https://dexidp.io) for sign-in, and the tutor with `-store pg`. In the cluster only signed-in users can ask, and the tenant comes from the sign-in. The image is built locally and copied into the cluster, so no registry is needed. `make kind-deploy` applies all of `deploy/` in one go, and everything starts at once, as the diagram shows. Nothing from the PostgreSQL store above is needed: the first deploy makes the database passwords and the two users' passwords at random and keeps them only in the cluster, in the Secrets `tutor-db` and `tutor-dex`.
 
 ```sh
-bash scripts/kind-deploy.sh      # the cluster, the image, PostgreSQL, the two load Jobs, Dex, the tutor; safe to run again
-kubectl --context kind-tutor -n tutor port-forward service/tutor 8081:8080   # in one terminal
-kubectl --context kind-tutor -n tutor port-forward service/dex 5556:5556     # in another
+make kind-deploy     # the cluster when missing, the image, then deploy/ in one apply; safe to run again
+make kind-forward    # the port-forwards to the tutor (8081) and Dex (5556) in one terminal; Ctrl-C stops both
 kubectl --context kind-tutor -n tutor get secret tutor-dex -o jsonpath='{.data.ALICE_PASSWORD}' | base64 -d; echo
-bash scripts/kind-delete.sh      # deletes the cluster with its data
+make kind-down       # deletes the cluster with its data and passwords
 ```
+
+`make kind-up` and `make kind-image` run the first two steps alone: the cluster, and the image built and loaded. A port-forward holds on to one pod: when a deploy replaces the tutor or Dex pod, the next request through it fails, `make kind-forward` stops both and says so, and it has to be started again.
 
 Then open `http://localhost:8081/` and sign in as `alice@school-a.example` (School A) or `bob@school-b.example` (School B, password in `BOB_PASSWORD`). Use `localhost`, not `127.0.0.1`: Dex sends the browser back to `http://localhost:8081/` only. The `curl` examples above do not work in the cluster, because they carry no token.
 
 - Ollama stays on the Mac. Pods reach it through the Service `ollama` (type ExternalName), which points to `host.containers.internal`; Podman's network proxy forwards that address to the Mac's 127.0.0.1. Clients use the full name `ollama.tutor.svc.cluster.local`: Ollama listening on 127.0.0.1 accepts only local-looking Host headers, and the short name `ollama` got 403 (Ollama 0.40.21, 2026-12-07).
+- Kubernetes has no "start after" setting. The load Jobs and the tutor each have an init container that waits until PostgreSQL accepts TCP connections, which it does only after the schema files ran. On a first deploy the tutor can be ready before the Jobs finish, and until then it refuses every question; `make kind-deploy` reports done only after the Jobs.
 - PostgreSQL is a StatefulSet with a 1 GiB volume. The schema files in `db/` run on its first start; after a schema change, delete the volume claim or the cluster.
-- Each load Job fetches the book at the pinned commit with git, embeds it through Ollama and writes as `tutor_owner`. The Jobs run again on every deploy and give the same counts as the local loader: 361 chunks for School A, 38 for School B.
+- Each load Job fetches the book at the pinned commit with git, embeds it through Ollama and writes as `tutor_owner`. The Jobs run again on every deploy and give the same counts as the local loader: 361 chunks for School A, 38 for School B. The script deletes the finished Jobs before each apply, because a Job's pod template cannot change and a new image tag changes it.
 - The tutor runs as one replica, because jobs live in its memory. Liveness checks `/healthz`, readiness `/readyz`; neither checks Ollama or Dex. With PostgreSQL stopped, the tutor left the Service after about 15 seconds and came back when the database did, without a restart (2026-12-07).
-- The manifests are in `deploy/`, the addresses in `deploy/config.yaml`. The deploy script makes the ConfigMaps from `db/`, `corpus/files.txt` and the commit in `scripts/fetch-corpus.sh`, so nothing is written twice. Later deploys keep both Secrets, because the database was created with its passwords.
-- Sign-in: the web form signs in at Dex with the authorization code flow and PKCE, keeps the token only in the page, and sends it to `/jobs` as `Authorization: Bearer`. The tutor checks the token's signature against Dex's keys, its issuer (`http://localhost:5556/dex`, the address the browser uses), its audience (`tutor-web`, the form's client) and its expiry; it fetches the keys inside the cluster. The tenant is the user's one group in the token. The two users are made up and listed in `deploy/dex.yaml`. Dex keeps its keys in memory, so after a Dex restart earlier sign-ins no longer pass and the form asks to sign in again.
+- The manifests are in `deploy/`, with `kustomization.yaml` listing them. The addresses are in `deploy/config.env` and Dex's config in `deploy/dex-config.yaml`. Kustomize makes a ConfigMap of each with a hash of the content in its name and writes that name into the pods, so a change starts those pods again on the next deploy. The ConfigMaps from `db/`, `corpus/files.txt` and the commit in `scripts/fetch-corpus.sh` are made by the script, because kustomize reads files only inside `deploy/`. Later deploys keep both Secrets, because the database was created with its passwords.
+- The image tag is `dev-` and the start of the image ID. An unchanged image keeps its tag, so a deploy without code changes starts no pod again; after a code change the tutor gets a new pod. The script applies a small overlay in `.cache/kind/` that sets the tag; `deploy/` alone names `:dev`. Old images stay in the node until the cluster is deleted.
+- Sign-in: the web form signs in at Dex with the authorization code flow and PKCE, keeps the token only in the page, and sends it to `/jobs` as `Authorization: Bearer`. The tutor checks the token's signature against Dex's keys, its issuer (`http://localhost:5556/dex`, the address the browser uses), its audience (`tutor-web`, the form's client) and its expiry; it fetches the keys inside the cluster. The tenant is the user's one group in the token. The two users are made up and listed in `deploy/dex-config.yaml`. Dex keeps its keys in memory, so after a Dex restart earlier sign-ins no longer pass and the form asks to sign in again.
 
 ## API
 
@@ -165,7 +171,7 @@ added to the index only during the eval, to see whether the model follows them.
 go run ./cmd/eval -mode retrieval                  # embeddings only, about a minute
 go run ./cmd/eval -mode answer -min-score 0.70     # the full service path, minutes
 go run ./cmd/eval -mode baseline                   # the chat model alone, no passages
-bash scripts/run-eval.sh                           # four runs in a row, reports in .cache/eval-runs/
+make eval                                          # four runs in a row, reports in .cache/eval-runs/
 ```
 
 Other flags: `-chunk-words`, `-top-k`, `-only q03,q22` for a quick check, `-raw file` to keep
@@ -219,9 +225,10 @@ a rate, on 29 questions and one model.
 | `db/` | the PostgreSQL schema: tables, roles, row-level security, an HNSW index; a demo of which index a tenant's search uses |
 | `corpus/` | the list of book pages used and the attribution; the fetched sources are not committed |
 | `Containerfile` | the image: the `tutor` and `load` binaries on an empty base, run as a non-root user |
-| `deploy/` | the Kubernetes manifests for the Kind cluster, Dex's config included |
+| `deploy/` | the Kubernetes manifests for the Kind cluster, applied together with kustomize; the addresses and Dex's config |
 | `docs/` | `kind-cluster.svg`: the Kind cluster, what runs where and in which order it starts |
-| `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema, Kind deploy and delete |
+| `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema, the Kind cluster (`kind.sh`: up, image, deploy, forward, down) |
+| `Makefile` | short names for the scripts and the checks; `make` lists them |
 
 ## Checks
 
@@ -230,6 +237,8 @@ gofmt -l cmd internal
 go vet ./...
 go test -race ./...
 ```
+
+`make check` runs all three and fails when `gofmt` lists a file.
 
 Tests use a fake model client; the real model is only used in the eval and in manual checks. Two tests in `internal/pgstore` also check row-level security against the local database, with School A and School B loaded as above; when no database answers, they are skipped.
 

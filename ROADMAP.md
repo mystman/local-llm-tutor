@@ -35,7 +35,7 @@ One HTML page served by the service, so a question can be tried from a browser w
 
 ## 4. Kind cluster
 
-Done (2026-12-08): `scripts/kind-deploy.sh` and `scripts/kind-delete.sh`, the manifests in `deploy/`, the image from `Containerfile`; see the README.
+Done (2026-12-08): `scripts/kind.sh` (`make kind-deploy` and the other `kind-` targets), the manifests in `deploy/`, the image from `Containerfile`; see the README.
 
 Everything except Ollama runs in a local Kind cluster on Podman: PostgreSQL, two Jobs that load the tenants' chunks, and the service with `-store pg`. Ollama stays on the host.
 

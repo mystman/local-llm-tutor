@@ -1,5 +1,5 @@
 # The tutor and load binaries in one small image, for the Kind cluster
-# (scripts/kind-deploy.sh builds it). No corpus, index or password goes into it:
+# (scripts/kind.sh builds it). No corpus, index or password goes into it:
 # the load Jobs fetch the book themselves, and the passwords come from a
 # Kubernetes Secret.
 

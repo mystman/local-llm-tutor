@@ -1,6 +1,6 @@
-# Everything of the tutor lives in this namespace. scripts/kind-deploy.sh
-# applies the files of deploy/ in order and creates the Secret and the
-# ConfigMaps they read.
+# Everything of the tutor lives in this namespace. scripts/kind.sh applies it
+# first, to make the Secrets and two ConfigMaps in it, and then the whole of
+# deploy/ in one go (kustomization.yaml).
 apiVersion: v1
 kind: Namespace
 metadata:

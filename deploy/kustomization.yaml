@@ -1,0 +1,35 @@
+# The whole deployment for Kind, applied in one go by scripts/kind.sh deploy
+# (make kind-deploy). Everything starts at once: the init containers wait for
+# PostgreSQL, and the readiness probes tell when a pod can take requests.
+#
+# Not made here: the Secrets tutor-db and tutor-dex, which must not be in a
+# file, and the ConfigMaps postgres-init (db/*.sql) and corpus (corpus/ and
+# scripts/fetch-corpus.sh), whose sources are outside this folder; kustomize
+# reads files only in or below it. scripts/kind.sh makes all four before the
+# apply.
+#
+# The image tag also comes from scripts/kind.sh: it applies an overlay in
+# .cache/kind/ that sets the tag of the image it built. Applied alone, this
+# folder names the tag dev, which the script does not load.
+
+# Also gives the generated ConfigMaps their namespace. Without it they would
+# have none, and kustomize would leave the pods' references to them unchanged.
+namespace: tutor
+
+resources:
+  - namespace.yaml
+  - ollama.yaml
+  - postgres.yaml
+  - load-jobs.yaml
+  - dex.yaml
+  - tutor.yaml
+
+# Each name gets a hash of the content, and kustomize writes the new name into
+# the pods that use it, so a change starts those pods again.
+configMapGenerator:
+  - name: tutor-config
+    envs:
+      - config.env
+  - name: dex-config
+    files:
+      - config.yaml=dex-config.yaml

@@ -6,7 +6,7 @@
 # 127.0.0.1, where Ollama listens.
 #
 # Clients must use the full name, ollama.tutor.svc.cluster.local, which is
-# what OLLAMA_HOST in config.yaml holds. Ollama listening on 127.0.0.1
+# what OLLAMA_HOST in config.env holds. Ollama listening on 127.0.0.1
 # accepts only some Host headers (allowedHost in its server/routes.go):
 # localhost, loopback and private addresses, and names ending in .localhost,
 # .local or .internal. Plain "ollama" gets 403; ".cluster.local" passes.

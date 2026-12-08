@@ -1,8 +1,9 @@
 # Two Jobs fill the database, one per tenant: School A gets the whole book,
 # School B only plugins/extending/. Each Job fetches the book itself, embeds it
 # through Ollama and writes as tutor_owner. A Job replaces its tenant's chunks,
-# so running it again is safe; scripts/kind-deploy.sh deletes the old Jobs
-# first, because a Job's pod template cannot be changed.
+# so running it again is safe; scripts/kind.sh deletes the old Jobs before
+# each apply, because a Job's pod template cannot be changed and a new image
+# tag changes it.
 #
 # In each pod, in order:
 #   fetch-book         git: the book at the pinned commit into the emptyDir
@@ -13,7 +14,7 @@
 #                      is lost with the pod
 #
 # The ConfigMap corpus holds the repository, the commit and files.txt;
-# scripts/kind-deploy.sh makes it from scripts/fetch-corpus.sh and corpus/.
+# scripts/kind.sh makes it from scripts/fetch-corpus.sh and corpus/.
 apiVersion: batch/v1
 kind: Job
 metadata:
