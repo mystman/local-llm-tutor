@@ -12,13 +12,22 @@
   #status { margin-top: 1.5rem; color: #555; }
   #status.error { color: #b00020; }
   #answer { white-space: pre-wrap; }
+  #signin { margin-top: 1rem; }
+  #signin button { margin-top: 0; }
 </style>
 </head>
 <body>
 <h1>Ask the Kubebuilder book</h1>
+<div id="signin" hidden>
+  <span id="who"></span>
+  <button id="signin-button" type="button">Sign in</button>
+  <button id="signout-button" type="button" hidden>Sign out</button>
+</div>
 <form id="ask">
-  <label for="tenant">Tenant <small>(only with -store pg)</small></label>
-  <input id="tenant" autocomplete="off" placeholder="School A">
+  <div id="tenant-field">
+    <label for="tenant">Tenant <small>(only with -store pg)</small></label>
+    <input id="tenant" autocomplete="off" placeholder="School A">
+  </div>
   <label for="question">Question</label>
   <textarea id="question" rows="3" maxlength="1000" required></textarea>
   <button type="submit">Ask</button>
@@ -33,6 +42,18 @@
 // Asks through /jobs: POST starts the job, then GET is repeated every second
 // until the job has finished. Everything the model wrote is set with
 // textContent, so HTML inside an answer is shown as text and never runs.
+//
+// Sign-in, when the service has it on (GET /auth-config answers 200): the
+// authorization code flow with PKCE, written out here with no library.
+//   1. Sign in: a random verifier and state go into sessionStorage, which
+//      outlives the redirect in this tab; the browser goes to the identity
+//      provider with the verifier's SHA-256 (the challenge) and the state.
+//   2. The provider sends the browser back here with a one-time code.
+//   3. The page sends the code and the verifier to the token endpoint. The
+//      provider checks that the verifier matches the challenge, so a stolen
+//      code alone is worth nothing.
+//   4. The access token is kept only in a variable: it is gone when the page
+//      reloads, and no other page or script can read it from storage.
 const form = document.getElementById("ask");
 const button = form.querySelector("button");
 const statusEl = document.getElementById("status");
@@ -64,14 +85,143 @@ function showAnswer(a, seconds) {
   resultEl.hidden = false;
 }
 
+let signIn = null; // {clientId, auth, token}: the endpoints, when sign-in is on
+let accessToken = null;
+
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomString() {
+  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+// The token's claims, only to show who is signed in. The service checks the
+// signature; the page trusts nothing in here.
+function claimsOf(token) {
+  const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(atob(part));
+}
+
+function showSignedIn() {
+  const signedIn = accessToken !== null;
+  document.getElementById("who").textContent = signedIn ? "Signed in as " + claimsOf(accessToken).email : "";
+  document.getElementById("signin-button").hidden = signedIn;
+  document.getElementById("signout-button").hidden = !signedIn;
+}
+
+async function startSignIn() {
+  const verifier = randomString();
+  const state = randomString();
+  sessionStorage.setItem("pkce_verifier", verifier);
+  sessionStorage.setItem("pkce_state", state);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const url = new URL(signIn.auth);
+  url.search = new URLSearchParams({
+    client_id: signIn.clientId,
+    redirect_uri: location.origin + "/",
+    response_type: "code",
+    scope: "openid email groups",
+    state,
+    code_challenge: base64url(new Uint8Array(digest)),
+    code_challenge_method: "S256",
+  }).toString();
+  location.assign(url);
+}
+
+// Back from the identity provider with ?code=...&state=...: trade the code
+// for a token, then take the code out of the address bar.
+async function finishSignIn(params) {
+  const verifier = sessionStorage.getItem("pkce_verifier");
+  const state = sessionStorage.getItem("pkce_state");
+  sessionStorage.removeItem("pkce_verifier");
+  sessionStorage.removeItem("pkce_state");
+  history.replaceState(null, "", "/");
+  if (params.get("error")) {
+    show("Sign-in failed: " + (params.get("error_description") || params.get("error")), true);
+    return;
+  }
+  if (!verifier || params.get("state") !== state) {
+    show("Sign-in failed: the answer does not belong to this page's sign-in. Sign in again.", true);
+    return;
+  }
+  const res = await fetch(signIn.token, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: params.get("code"),
+      redirect_uri: location.origin + "/",
+      client_id: signIn.clientId,
+      code_verifier: verifier,
+    }),
+  });
+  if (!res.ok) {
+    show("Sign-in failed: the token endpoint answered " + res.status, true);
+    return;
+  }
+  accessToken = (await res.json()).access_token;
+  show("");
+}
+
+async function setUpSignIn() {
+  let res;
+  try {
+    res = await fetch("/auth-config");
+  } catch (err) {
+    show("The service did not answer: " + err.message, true);
+    return;
+  }
+  if (res.status === 404) return; // sign-in is off: the Tenant field is used
+  if (!res.ok) {
+    show(await errorText(res), true);
+    return;
+  }
+  const config = await res.json();
+  document.getElementById("tenant-field").hidden = true;
+  document.getElementById("signin").hidden = false;
+  try {
+    const d = await (await fetch(config.issuer + "/.well-known/openid-configuration")).json();
+    signIn = { clientId: config.client_id, auth: d.authorization_endpoint, token: d.token_endpoint };
+  } catch (err) {
+    show("The sign-in service does not answer at " + config.issuer + ": is its port-forward running?", true);
+    return;
+  }
+  const params = new URLSearchParams(location.search);
+  if (params.has("code") || params.has("error")) {
+    try {
+      await finishSignIn(params);
+    } catch (err) {
+      show("Sign-in failed: " + err.message, true);
+    }
+  }
+  showSignedIn();
+}
+
+document.getElementById("signin-button").addEventListener("click", () => {
+  startSignIn().catch((err) => show("Sign-in failed: " + err.message, true));
+});
+document.getElementById("signout-button").addEventListener("click", () => {
+  accessToken = null; // forgets the token in this page; nothing is sent anywhere
+  showSignedIn();
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  button.disabled = true;
   resultEl.hidden = true;
-  // The tenant is read once, so every request of this question carries the same one.
+  // The tenant or the token is read once, so every request of this question carries the same one.
   const headers = {};
-  const tenant = document.getElementById("tenant").value.trim();
-  if (tenant) headers["X-Tenant"] = tenant;
+  if (signIn) {
+    if (!accessToken) {
+      show("Sign in first.", true);
+      return;
+    }
+    headers["Authorization"] = "Bearer " + accessToken;
+  } else {
+    const tenant = document.getElementById("tenant").value.trim();
+    if (tenant) headers["X-Tenant"] = tenant;
+  }
+  button.disabled = true;
   try {
     const question = document.getElementById("question").value;
     const res = await fetch("/jobs", {
@@ -79,6 +229,13 @@ form.addEventListener("submit", async (event) => {
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ question }),
     });
+    if (res.status === 401 && signIn) {
+      // Expired, or the identity provider restarted with new keys.
+      accessToken = null;
+      showSignedIn();
+      show("The sign-in has expired. Sign in again.", true);
+      return;
+    }
     if (res.status !== 202) {
       show(await errorText(res), true);
       return;
@@ -109,6 +266,8 @@ form.addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+setUpSignIn();
 </script>
 </body>
 </html>

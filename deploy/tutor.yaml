@@ -1,8 +1,11 @@
 # The tutor service with the PostgreSQL store. One replica, because the jobs of
 # POST /jobs live in the process's memory: a second pod would not know them.
 #
+# Sign-in is on: /ask and /jobs need a token from Dex (dex.yaml), and the
+# tenant comes from it. The three addresses are in config.yaml.
+#
 # Probes: /healthz only says the process serves HTTP; /readyz pings the
-# database. Neither checks Ollama. Readiness does not wait for the load Jobs:
+# database. Neither checks Ollama or Dex. Readiness does not wait for the load Jobs:
 # an empty database is still a working one. scripts/kind-deploy.sh starts the
 # tutor after both Jobs are complete.
 apiVersion: apps/v1
@@ -57,6 +60,9 @@ spec:
             - -store=pg
             - -addr=:8080
             - -db=$(APP_DB_URL)
+            - -oidc-issuer=$(OIDC_ISSUER)
+            - -oidc-jwks=$(OIDC_JWKS)
+            - -oidc-client=$(OIDC_CLIENT)
           envFrom:
             - configMapRef:
                 name: tutor-config

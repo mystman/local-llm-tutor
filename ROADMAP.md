@@ -43,12 +43,15 @@ Everything except Ollama runs in a local Kind cluster on Podman: PostgreSQL, two
 - The answer to the open question: a pod reaches Ollama through `host.containers.internal`, which Podman's gvproxy forwards to the host's 127.0.0.1, behind an ExternalName Service. The full Service name is needed, because Ollama on 127.0.0.1 answers 403 to a Host header such as `ollama`.
 - Needs: Podman, kind and kubectl. No registry: the image is built locally and copied into the cluster.
 
-## 5. Keycloak sign-in
+## 5. Sign-in with Dex
 
-Put the service behind a Keycloak sign-in, so only signed-in users can ask questions.
+Done (2026-12-08): `deploy/dex.yaml`, the token check in `internal/server/token.go`, the three `-oidc-*` flags, and a Sign in button on the web form; see the README.
 
-- Shows: token checks in front of an API, and what the service needs to know about the user.
-- Needs: a Keycloak instance, most naturally inside the cluster from item 4.
+In the Kind cluster, `/ask` and `/jobs` answer only requests with a token from Dex, and the tenant comes from the token instead of the `X-Tenant` header. The web form signs in with the authorization code flow and PKCE. Without the flags, the service works as before.
+
+- Shows: token checks in front of an API (signature, issuer, audience, expiry), and what the service needs to know about the user: here only the tenant, from the token's one group.
+- Shows also: why a browser page signs in with PKCE (it cannot keep a client secret), why the identity provider must allow the page's origin (CORS), and why the issuer is the address the browser uses while the service fetches the signing keys inside the cluster.
+- Needs: Dex in the cluster from item 4, and `github.com/coreos/go-oidc/v3` for the token check. The users are made up and listed in Dex's config; their passwords are made on the first deploy and kept in a Secret.
 
 ## 6. An MCP server
 
@@ -57,7 +60,7 @@ A second program, `cmd/mcp`, that offers the tutor's question answering as a too
 - Shows: MCP from the server side: how a tool is described (name, description, input schema), what a tool result carries, and how a local host starts the server over stdio. The tool would return the same fields as `/ask`, sources and refusal included.
 - Shows also: that the existing checks still apply when the caller is a model. The same question length limit holds, and the passages are still text, not instructions.
 - Needs: the MCP Go SDK (`github.com/modelcontextprotocol/go-sdk`). Check before starting: its current version and which specification revision it implements, and which local host to test it with.
-- Links to item 5: over HTTP, an MCP server acts as an OAuth resource server, so the Keycloak sign-in could protect it too.
+- Links to item 5: over HTTP, an MCP server acts as an OAuth resource server, so the Dex sign-in could protect it too.
 
 ## Not planned
 

@@ -16,7 +16,7 @@ project, not a product.
 | `cmd/tutor/` | the HTTP service |
 | `cmd/eval/` | the eval runner: retrieval only, the full service, or the chat model alone; prints a Markdown report |
 | `internal/llm/` | the chat and embedding interfaces and their Ollama clients |
-| `internal/server/` | HTTP handlers (`/ask`, `/jobs`), the in-memory job store, the web form (`form.html`, embedded and served at `GET /` outside the tenant check by `WithPage`), the probes (`/healthz`, `/readyz` with a database ping, also outside the tenant check, by `WithProbes`), input checks, error mapping |
+| `internal/server/` | HTTP handlers (`/ask`, `/jobs`), the in-memory job store, the web form (`form.html`, embedded and served at `GET /` outside the tenant check by `WithPage`, which also serves `GET /auth-config`; with sign-in on, the form signs in at Dex with code + PKCE in its own script), the token check (`RequireToken` in `token.go`, used instead of `RequireTenant` when sign-in is on), the probes (`/healthz`, `/readyz` with a database ping, also outside the tenant check, by `WithProbes`), input checks, error mapping |
 | `internal/eval/` | reads the question set, checks chunks and answers against it, and counts the results (hit rate, threshold sweep, summary) |
 | `eval/` | `questions.json`: 29 labelled questions (18 answerable, 2 injection tests, 5 near-miss, 4 off-topic); `injection.md`: a test document with injected instructions, indexed only by the eval |
 | `internal/retrieval/` | chunking, the embedding index (build, save, load) and search |
@@ -30,7 +30,8 @@ project, not a product.
 | `corpus/` | the list of corpus files, the attribution, and the fetched book sources (ignored by git) |
 | `scripts/` | `setup-ollama.sh`, `fetch-corpus.sh`, `run-eval.sh` (the four eval runs one after the other, reports in `.cache/eval-runs/`), `setup-postgres.sh` (the Podman container; passwords in `.env`), `apply-schema.sh` (builds the `tutor` database from `db/`; `--reset` rebuilds), `kind-deploy.sh` and `kind-delete.sh` (the Kind cluster) |
 | `Containerfile` | the image: `tutor` and `load`, static, on `scratch`, user 65532 |
-| `deploy/` | Kubernetes manifests for Kind: namespace, `config.yaml` (Ollama and database addresses), PostgreSQL StatefulSet, the `ollama` ExternalName Service, the two load Jobs, the tutor Deployment and Service |
+| `deploy/` | Kubernetes manifests for Kind: namespace, `config.yaml` (Ollama, database and sign-in addresses), PostgreSQL StatefulSet, the `ollama` ExternalName Service, the two load Jobs, `dex.yaml` (Dex: its config as a template, the two users, Deployment, Service), the tutor Deployment and Service |
+| `docs/` | `kind-cluster.svg`: a diagram of the Kind cluster (what runs where, and the start order with and without `kind-deploy.sh`), shown in the README's Kind section |
 | `.env` | database passwords written by `setup-postgres.sh`, ignored by git; the Kind cluster does not use it |
 | `.tmp/` | local scratch notes, ignored by git |
 
@@ -65,13 +66,16 @@ bash scripts/apply-schema.sh        # --reset deletes the database and its roles
 
 The schema files run once each and are not tracked: after a new file in `db/`, rebuild with `apply-schema.sh --reset` and load the chunks again. `CREATE EXTENSION vector` needs a superuser, so `apply-schema.sh` runs the files as `postgres`.
 
-The Kind cluster (optional) needs Podman, kind and kubectl; Ollama stays on the host. The first deploy makes the database passwords at random and keeps them only in the Secret `tutor-db`; later deploys leave it alone, because the database was created with them:
+The Kind cluster (optional) needs Podman, kind, kubectl and htpasswd; Ollama stays on the host. The first deploy makes the database passwords at random and keeps them only in the Secret `tutor-db`, and the sign-in users' passwords with their bcrypt hashes in the Secret `tutor-dex`; later deploys leave both alone, because the database was created with its passwords:
 
 ```
-bash scripts/kind-deploy.sh         # cluster "tutor", image, PostgreSQL, the two load Jobs, the tutor with -store pg; safe to run again
+bash scripts/kind-deploy.sh         # cluster "tutor", image, PostgreSQL, the two load Jobs, Dex, the tutor with -store pg and sign-in; safe to run again
 kubectl --context kind-tutor -n tutor port-forward service/tutor 8081:8080
+kubectl --context kind-tutor -n tutor port-forward service/dex 5556:5556
 bash scripts/kind-delete.sh         # deletes the cluster and its data
 ```
+
+Sign-in in Kind: the tutor runs with `-oidc-issuer`, `-oidc-jwks` and `-oidc-client` (all three together, only with `-store pg`; values in `deploy/config.yaml`). The issuer is `http://localhost:5556/dex`, the address the browser reaches Dex on through the port-forward, and the `iss` of every token; the tutor fetches the keys inside the cluster (`OIDC_JWKS`) with go-oidc's `NewRemoteKeySet` and `NewVerifier`, with no discovery. Dex does not expand variables in `issuer`: the image's entrypoint renders the config with gomplate (`{{ getenv ... }}`) into `/tmp`, so the pod has an `emptyDir` there; client ID and password hashes come through Dex's own `idEnv` and `hashFromEnv`. Dex's access tokens carry the same claims as its ID tokens, `aud` is the form's client `tutor-web`, and the tenant is the token's one group. Storage is in memory: a Dex restart makes new keys, and earlier tokens get 401. The form must be opened at `http://localhost:8081/`, the only redirect URI and allowed origin.
 
 No registry: the script builds with Podman and copies the image in with `kind load image-archive`; the tag is `:dev`, not `:latest`, so the kubelet does not try to pull it. Pods reach Ollama through the ExternalName Service `ollama` (to `host.containers.internal`, which Podman's gvproxy forwards to the host's 127.0.0.1). `OLLAMA_HOST` must be the full name `ollama.tutor.svc.cluster.local`: Ollama on 127.0.0.1 checks the Host header and answers 403 to a bare `ollama` (`allowedHost` in its `server/routes.go`; names ending in `.local` pass). The Jobs and the tutor wait for PostgreSQL in an initContainer with `pg_isready`; the image runs the schema files on a socket-only server, so TCP answers only after them.
 
@@ -92,7 +96,7 @@ answerable questions overlap, so the threshold alone cannot separate them.
 
 `POST /jobs` runs the same steps (`Server.answer`) in a goroutine and returns 202 with a job ID at once; `GET /jobs/{id}` returns `running`, `done` or `failed`, and the `/ask` body as `result`. The job's context is `context.WithoutCancel` of the request, so it keeps the tenant but not the request's end, with the same `-timeout`. Jobs live in a map in memory, are lost on restart, are deleted 10 minutes after they finish, and are visible only to the tenant that started them (404 otherwise).
 
-With `-store pg` the same steps run, but the search is one SQL query. `server.RequireTenant` reads `X-Tenant`, looks the name up in `tenants` (400 when missing or unknown) and puts the tenant ID in the request context. `pgstore.Searcher` opens a transaction, sets the tenant with `set_config('app.tenant_id', $1, true)`, and orders by `embedding <#> $1`; the query has no tenant condition, because row-level security adds it. A context without a tenant is an error (`pgstore.ErrNoTenant`), not an empty result. The service connects as `tutor_app` (read only, not the owner, no `BYPASSRLS`); the loader as `tutor_owner`, and it also sets the tenant, because the policy is forced. Scores match the in-memory index up to rounding: pgvector sums in single precision, Go in double.
+With `-store pg` the same steps run, but the search is one SQL query. `server.RequireTenant` reads `X-Tenant`, looks the name up in `tenants` (400 when missing or unknown) and puts the tenant ID in the request context. With sign-in on, `server.RequireToken` does this instead: it checks the bearer token (401 when missing or failing), takes the tenant name from the `groups` claim, which must hold exactly one entry, and looks it up the same way (403 when there is none or it is unknown); `X-Tenant` is then ignored. `pgstore.Searcher` opens a transaction, sets the tenant with `set_config('app.tenant_id', $1, true)`, and orders by `embedding <#> $1`; the query has no tenant condition, because row-level security adds it. A context without a tenant is an error (`pgstore.ErrNoTenant`), not an empty result. The service connects as `tutor_app` (read only, not the owner, no `BYPASSRLS`); the loader as `tutor_owner`, and it also sets the tenant, because the policy is forced. Scores match the in-memory index up to rounding: pgvector sums in single precision, Go in double.
 
 ## Checks
 
@@ -114,5 +118,5 @@ the fetched corpus contains upstream Go files that are not ours.
 - A JSON schema fixes the shape of a model reply, not its truth. Replies are validated in code.
 - Corpus texts are only open-licence texts, are fetched by script rather than copied into the
   repository, are not edited, and are described in `corpus/ATTRIBUTION.md`.
-- No secrets in files. Passwords live only in the git-ignored `.env` (local) or the Secret `tutor-db` (Kind) and reach programs as environment variables. Plain English in code, comments and docs.
+- No secrets in files. Passwords live only in the git-ignored `.env` (local) or the Secrets `tutor-db` and `tutor-dex` (Kind) and reach programs as environment variables. The users in `deploy/dex.yaml` are made up; their passwords and hashes are never written into the repository. Plain English in code, comments and docs.
 - Try changes to the Kind scripts or manifests on a throwaway cluster, so the user's cluster and `~/.kube/config` stay untouched: `TUTOR_KIND_CLUSTER=tutor-test KUBECONFIG=<a scratch file> bash scripts/kind-deploy.sh`, then `kind-delete.sh` with the same two variables.

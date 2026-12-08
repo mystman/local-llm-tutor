@@ -72,9 +72,11 @@ Flags of `cmd/tutor`: `-addr` (default 127.0.0.1:8080, reachable only from this 
 `-top-k` (5), `-min-score` (0.70), `-index`, `-src`, `-manifest`. The 0.70 threshold is the
 value the eval below supports. `-store pg` and `-db` select the PostgreSQL store below.
 
+`-oidc-issuer`, `-oidc-jwks` and `-oidc-client` turn sign-in on, all three together and only with `-store pg`; the Kind cluster below sets them.
+
 ## PostgreSQL store (optional)
 
-The chunks can also live in PostgreSQL with pgvector, shared by two made-up tenants, School A and School B. Row-level security keeps them apart: the search query has no tenant condition of its own, and the database still returns only the asking tenant's chunks. A request names its tenant in an `X-Tenant` header, a stand-in for sign-in.
+The chunks can also live in PostgreSQL with pgvector, shared by two made-up tenants, School A and School B. Row-level security keeps them apart: the search query has no tenant condition of its own, and the database still returns only the asking tenant's chunks. A request names its tenant in an `X-Tenant` header, a stand-in for sign-in; in the Kind cluster below, the tenant comes from a sign-in instead.
 
 ```sh
 bash scripts/setup-postgres.sh      # PostgreSQL 19 with pgvector 0.8.7 in Podman, on 127.0.0.1:5432; passwords go to .env (git-ignored)
@@ -95,20 +97,26 @@ curl -s -X POST localhost:8080/ask -H 'X-Tenant: School A' -d '{"question":"What
 
 ## Kind cluster (optional)
 
-Everything except Ollama can also run in a local [Kind](https://kind.sigs.k8s.io) cluster on Podman: PostgreSQL, two Jobs that load School A and School B, and the tutor with `-store pg`. The image is built locally and copied into the cluster, so no registry is needed. Nothing from the PostgreSQL store above is needed: the first deploy makes the database passwords at random and keeps them only in the cluster, in the Secret `tutor-db`.
+![The Kind cluster: what runs where, and what waits for what](docs/kind-cluster.svg)
+
+Everything except Ollama can also run in a local [Kind](https://kind.sigs.k8s.io) cluster on Podman: PostgreSQL, two Jobs that load School A and School B, [Dex](https://dexidp.io) for sign-in, and the tutor with `-store pg`. In the cluster only signed-in users can ask, and the tenant comes from the sign-in. The image is built locally and copied into the cluster, so no registry is needed. Nothing from the PostgreSQL store above is needed: the first deploy makes the database passwords and the two users' passwords at random and keeps them only in the cluster, in the Secrets `tutor-db` and `tutor-dex`.
 
 ```sh
-bash scripts/kind-deploy.sh      # the cluster, the image, PostgreSQL, the two load Jobs, the tutor; safe to run again
-kubectl --context kind-tutor -n tutor port-forward service/tutor 8081:8080
-curl -s -X POST localhost:8081/ask -H 'X-Tenant: School A' -d '{"question":"What is a controller?"}'
+bash scripts/kind-deploy.sh      # the cluster, the image, PostgreSQL, the two load Jobs, Dex, the tutor; safe to run again
+kubectl --context kind-tutor -n tutor port-forward service/tutor 8081:8080   # in one terminal
+kubectl --context kind-tutor -n tutor port-forward service/dex 5556:5556     # in another
+kubectl --context kind-tutor -n tutor get secret tutor-dex -o jsonpath='{.data.ALICE_PASSWORD}' | base64 -d; echo
 bash scripts/kind-delete.sh      # deletes the cluster with its data
 ```
+
+Then open `http://localhost:8081/` and sign in as `alice@school-a.example` (School A) or `bob@school-b.example` (School B, password in `BOB_PASSWORD`). Use `localhost`, not `127.0.0.1`: Dex sends the browser back to `http://localhost:8081/` only. The `curl` examples above do not work in the cluster, because they carry no token.
 
 - Ollama stays on the Mac. Pods reach it through the Service `ollama` (type ExternalName), which points to `host.containers.internal`; Podman's network proxy forwards that address to the Mac's 127.0.0.1. Clients use the full name `ollama.tutor.svc.cluster.local`: Ollama listening on 127.0.0.1 accepts only local-looking Host headers, and the short name `ollama` got 403 (Ollama 0.40.21, 2026-12-07).
 - PostgreSQL is a StatefulSet with a 1 GiB volume. The schema files in `db/` run on its first start; after a schema change, delete the volume claim or the cluster.
 - Each load Job fetches the book at the pinned commit with git, embeds it through Ollama and writes as `tutor_owner`. The Jobs run again on every deploy and give the same counts as the local loader: 361 chunks for School A, 38 for School B.
-- The tutor runs as one replica, because jobs live in its memory. Liveness checks `/healthz`, readiness `/readyz`; neither checks Ollama. With PostgreSQL stopped, the tutor left the Service after about 15 seconds and came back when the database did, without a restart (2026-12-07).
-- The manifests are in `deploy/`, the addresses in `deploy/config.yaml`. The deploy script makes the ConfigMaps from `db/`, `corpus/files.txt` and the commit in `scripts/fetch-corpus.sh`, so nothing is written twice. Later deploys keep the Secret, because the database was created with its passwords.
+- The tutor runs as one replica, because jobs live in its memory. Liveness checks `/healthz`, readiness `/readyz`; neither checks Ollama or Dex. With PostgreSQL stopped, the tutor left the Service after about 15 seconds and came back when the database did, without a restart (2026-12-07).
+- The manifests are in `deploy/`, the addresses in `deploy/config.yaml`. The deploy script makes the ConfigMaps from `db/`, `corpus/files.txt` and the commit in `scripts/fetch-corpus.sh`, so nothing is written twice. Later deploys keep both Secrets, because the database was created with its passwords.
+- Sign-in: the web form signs in at Dex with the authorization code flow and PKCE, keeps the token only in the page, and sends it to `/jobs` as `Authorization: Bearer`. The tutor checks the token's signature against Dex's keys, its issuer (`http://localhost:5556/dex`, the address the browser uses), its audience (`tutor-web`, the form's client) and its expiry; it fetches the keys inside the cluster. The tenant is the user's one group in the token. The two users are made up and listed in `deploy/dex.yaml`. Dex keeps its keys in memory, so after a Dex restart earlier sign-ins no longer pass and the form asks to sign in again.
 
 ## API
 
@@ -126,13 +134,17 @@ bash scripts/kind-delete.sh      # deletes the cluster with its data
 |---|---|
 | 200 | an answer with sources, or a refusal |
 | 400 | empty, oversized or malformed question; with `-store pg`, a missing or unknown `X-Tenant` |
+| 401 | with sign-in on, no bearer token, or one that fails the check |
+| 403 | with sign-in on, a valid token that names no known tenant |
 | 502 | the model never gave a valid reply, or another search or model error |
 | 503 | the Ollama server cannot be reached; with `-store pg`, the tenant could not be checked |
 | 504 | the deadline passed before search or model finished |
 
-Every response carries an `X-Request-ID` header that also appears in the logs.
+The answers of `POST /ask` and `POST /jobs` carry an `X-Request-ID` header that also appears in the logs. Other responses carry none, including requests turned away by the `X-Tenant` or token check before they reach these handlers.
 
-`GET /healthz` returns 200 while the service runs. `GET /readyz` returns 200, or 503 when the database does not answer; with the in-memory store it is always 200. Neither needs `X-Tenant`.
+`GET /healthz` returns 200 while the service runs. `GET /readyz` returns 200, or 503 when the database does not answer; with the in-memory store it is always 200. Neither needs `X-Tenant` or a token.
+
+With sign-in on, `/ask` and `/jobs` need `Authorization: Bearer <token>` instead of `X-Tenant`, and an `X-Tenant` header is ignored. `GET /auth-config` gives the web form what it needs to sign in, `{"issuer": "...", "client_id": "..."}`, or 404 when sign-in is off.
 
 A question can also run as a job, for answers that take longer than a client wants to wait. `POST /jobs` takes the same body, checks it at once (400 as above), and returns `202` with `{"id": "...", "state": "running"}` and a `Location` header. `GET /jobs/{id}` returns the state, `running`, `done` or `failed`, and once the job has finished, `result`: the body `/ask` would have returned. Jobs are kept in memory: they are lost when the service stops, and deleted 10 minutes after they finish. With `-store pg`, a job is visible only to the tenant that started it; for any other it is 404.
 
@@ -201,13 +213,14 @@ a rate, on 29 questions and one model.
 | `internal/retrieval/` | chunking, the embedding index, search |
 | `internal/pgstore/` | search in PostgreSQL, tenant lookup |
 | `internal/tenant/` | the request's tenant in its context |
-| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the web form, the `X-Tenant` check, the `/healthz` and `/readyz` probes, input checks, error mapping |
+| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the web form and `/auth-config`, the `X-Tenant` check, the token check, the `/healthz` and `/readyz` probes, input checks, error mapping |
 | `internal/eval/` | question set, checks and metrics |
 | `eval/` | the questions and the injection test document |
 | `db/` | the PostgreSQL schema: tables, roles, row-level security, an HNSW index; a demo of which index a tenant's search uses |
 | `corpus/` | the list of book pages used and the attribution; the fetched sources are not committed |
 | `Containerfile` | the image: the `tutor` and `load` binaries on an empty base, run as a non-root user |
-| `deploy/` | the Kubernetes manifests for the Kind cluster |
+| `deploy/` | the Kubernetes manifests for the Kind cluster, Dex's config included |
+| `docs/` | `kind-cluster.svg`: the Kind cluster, what runs where and in which order it starts |
 | `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema, Kind deploy and delete |
 
 ## Checks
@@ -222,7 +235,7 @@ Tests use a fake model client; the real model is only used in the eval and in ma
 
 ## Roadmap
 
-Planned extensions (pgvector, long calls as jobs, a web form, Kind, Keycloak, an MCP server) are in
+Planned extensions (pgvector, long calls as jobs, a web form, Kind, sign-in with Dex, an MCP server) are in
 [ROADMAP.md](ROADMAP.md).
 
 ## Licence

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mystman/local-llm-tutor/internal/llm"
@@ -55,10 +56,14 @@ func run() error {
 	src := flag.String("src", "corpus/kubebuilder/docs/book/src", "folder with the book sources")
 	manifest := flag.String("manifest", "corpus/files.txt", "list of the files to read, relative to -src")
 	indexPath := flag.String("index", ".cache/index.json", "where the embedding index is saved")
-	store := flag.String("store", "memory", "where to search: memory (the index file) or pg (PostgreSQL; every request needs an X-Tenant header)")
+	store := flag.String("store", "memory", "where to search: memory (the index file) or pg (PostgreSQL; every request needs an X-Tenant header, or a token with sign-in on)")
 	dbURL := flag.String("db", "postgres://tutor_app@127.0.0.1:5432/tutor?sslmode=disable", "database for -store pg; the password is read from TUTOR_APP_PASSWORD")
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on; the default answers only on this machine, a pod uses :8080")
+	oidcIssuer := flag.String("oidc-issuer", "", "sign-in: the issuer (iss) every token must carry, the identity provider's address as the browser reaches it; the three -oidc flags together turn sign-in on, with -store pg")
+	oidcJWKS := flag.String("oidc-jwks", "", "sign-in: where the service fetches the identity provider's signing keys")
+	oidcClient := flag.String("oidc-client", "", "sign-in: the web form's client ID, which every token must carry in aud")
 	flag.Parse()
+	signIn := *oidcIssuer != "" || *oidcJWKS != "" || *oidcClient != ""
 	switch {
 	case *store != "memory" && *store != "pg":
 		return fmt.Errorf("-store must be memory or pg, got %q", *store)
@@ -68,6 +73,11 @@ func run() error {
 		return fmt.Errorf("-top-k must be positive, got %d", *topK)
 	case *minScore < 0 || *minScore > 1:
 		return fmt.Errorf("-min-score must be between 0 and 1, got %v", *minScore)
+	case signIn && (*oidcIssuer == "" || *oidcJWKS == "" || *oidcClient == ""):
+		return errors.New("sign-in needs all three of -oidc-issuer, -oidc-jwks and -oidc-client")
+	case signIn && *store != "pg":
+		// The tenant comes from the token, and only the pg store has tenants.
+		return errors.New("sign-in needs -store pg")
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -109,10 +119,20 @@ func run() error {
 		TopK:     *topK,
 		MinScore: *minScore,
 	})
-	if tenants != nil {
+	var page server.SignIn // zero: sign-in off
+	switch {
+	case signIn:
+		// The keys are fetched on first use and again for a key ID not seen
+		// before, for example after the identity provider rotates its keys.
+		keys := oidc.NewRemoteKeySet(context.Background(), *oidcJWKS)
+		verifier := oidc.NewVerifier(*oidcIssuer, keys, &oidc.Config{ClientID: *oidcClient})
+		handler = server.RequireToken(handler, verifier, tenants, logger)
+		page = server.SignIn{Issuer: *oidcIssuer, ClientID: *oidcClient}
+		logger.Info("sign-in on", "issuer", *oidcIssuer, "client_id", *oidcClient)
+	case tenants != nil:
 		handler = server.RequireTenant(handler, tenants, logger)
 	}
-	handler = server.WithPage(handler)                  // the web form, outside the tenant check
+	handler = server.WithPage(handler, page)            // the web form and /auth-config, outside the tenant check
 	handler = server.WithProbes(handler, ready, logger) // /healthz and /readyz, also outside it
 
 	// No WriteTimeout on purpose: a model call can take tens of seconds.

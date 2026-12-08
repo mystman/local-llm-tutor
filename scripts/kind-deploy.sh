@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs the tutor in a local Kind cluster on Podman: PostgreSQL, the two load Jobs and the service,
-# from the files in deploy/. Ollama stays on the Mac and must be running (scripts/setup-ollama.sh).
+# Runs the tutor in a local Kind cluster on Podman: PostgreSQL, the two load Jobs, Dex for sign-in
+# and the service, from the files in deploy/. Ollama stays on the Mac and must be running
+# (scripts/setup-ollama.sh).
 #
 # Safe to run more than once. It creates the cluster when it is missing (kind then makes kind-tutor
 # the current kubectl context), builds the image and loads it into the cluster (no registry), makes
@@ -12,8 +13,10 @@
 # The database passwords are made at random on the first run and kept only in the cluster, in the
 # Secret tutor-db. Later runs leave the Secret alone: the database was created with those passwords.
 # To read one: kubectl --context kind-tutor -n tutor get secret tutor-db -o jsonpath='{.data.TUTOR_APP_PASSWORD}' | base64 -d
+# The same holds for the two sign-in users' passwords, in the Secret tutor-dex (ALICE_PASSWORD,
+# BOB_PASSWORD) with their bcrypt hashes, which Dex reads.
 #
-# Needs kind, kubectl, podman and openssl. Nothing from .env or scripts/setup-postgres.sh.
+# Needs kind, kubectl, podman, openssl and htpasswd. Nothing from .env or scripts/setup-postgres.sh.
 # Overrides, mainly for testing: TUTOR_KIND_CLUSTER (default tutor), and KUBECONFIG as usual.
 set -euo pipefail
 
@@ -32,7 +35,7 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 k() { kubectl --context "kind-$CLUSTER" "$@"; }
 
 # 1. What the script needs.
-for cmd in kind kubectl podman curl openssl; do
+for cmd in kind kubectl podman curl openssl htpasswd; do
   command -v "$cmd" >/dev/null 2>&1 || die "$cmd is not installed"
 done
 curl -sf -o /dev/null http://127.0.0.1:11434/api/version \
@@ -73,6 +76,22 @@ else
     done > "$TMP/db.env"
   )
   k -n "$NS" create secret generic tutor-db --from-env-file="$TMP/db.env"
+fi
+#    The sign-in users' passwords, the same way. Dex checks a password against its bcrypt hash;
+#    htpasswd reads the password from stdin (-i), so it is not on a command line either.
+if k -n "$NS" get secret tutor-dex >/dev/null 2>&1; then
+  say "Secret tutor-dex exists; keeping the sign-in passwords"
+else
+  say "making new sign-in passwords (kept only in the Secret tutor-dex)"
+  (
+    umask 077
+    for user in ALICE BOB; do
+      pw="$(openssl rand -hex 12)"
+      printf '%s_PASSWORD=%s\n' "$user" "$pw"
+      printf '%s_HASH=%s\n' "$user" "$(printf '%s' "$pw" | htpasswd -niBC 10 '' | tr -d ':\n')"
+    done > "$TMP/dex.env"
+  )
+  k -n "$NS" create secret generic tutor-dex --from-env-file="$TMP/dex.env"
 fi
 
 # 6. The ConfigMaps, made from the repository so that nothing is written twice.
@@ -119,8 +138,19 @@ wait_job() {
 wait_job load-school-a
 wait_job load-school-b
 
-# 9. The tutor. The image tag stays the same between builds, so a running Deployment is restarted
-#    to pick up the image loaded above.
+# 9. Dex. A running Dex is restarted to pick up a changed config; it then makes new signing keys,
+#    so earlier sign-ins end.
+say "starting Dex"
+had_dex=false
+k -n "$NS" get deployment dex >/dev/null 2>&1 && had_dex=true
+k apply -f "$DEPLOY/dex.yaml"
+if $had_dex; then
+  k -n "$NS" rollout restart deployment/dex
+fi
+k -n "$NS" rollout status deployment/dex --timeout=5m
+
+# 10. The tutor. The image tag stays the same between builds, so a running Deployment is restarted
+#     to pick up the image loaded above.
 say "starting the tutor"
 had_tutor=false
 k -n "$NS" get deployment tutor >/dev/null 2>&1 && had_tutor=true
@@ -130,5 +160,10 @@ if $had_tutor; then
 fi
 k -n "$NS" rollout status deployment/tutor --timeout=5m
 
-say "done. To reach the tutor at http://127.0.0.1:8081/ run:"
+say "done. Run these two, each in its own terminal (the tutor, and Dex for the sign-in page):"
 printf '    kubectl --context kind-%s -n %s port-forward service/tutor 8081:8080\n' "$CLUSTER" "$NS"
+printf '    kubectl --context kind-%s -n %s port-forward service/dex 5556:5556\n' "$CLUSTER" "$NS"
+say "then open http://localhost:8081/ (localhost, not 127.0.0.1: Dex sends the browser back there)"
+say "and sign in as alice@school-a.example or bob@school-b.example. Their passwords:"
+printf "    kubectl --context kind-%s -n %s get secret tutor-dex -o jsonpath='{.data.ALICE_PASSWORD}' | base64 -d; echo\n" "$CLUSTER" "$NS"
+printf "    kubectl --context kind-%s -n %s get secret tutor-dex -o jsonpath='{.data.BOB_PASSWORD}' | base64 -d; echo\n" "$CLUSTER" "$NS"
