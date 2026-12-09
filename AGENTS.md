@@ -33,7 +33,7 @@ project, not a product.
 | `Makefile` | short names for the scripts and the checks; each target runs one script or one Go command; `make` lists them |
 | `Containerfile` | the image: `tutor` and `load`, static, on `scratch`, user 65532 |
 | `deploy/` | Kubernetes manifests for Kind, applied together: `kustomization.yaml` (the list, and three ConfigMaps generated with a content hash in the name), `config.env` (Ollama, database, sign-in and telemetry addresses), namespace, PostgreSQL StatefulSet, the `ollama` ExternalName Service, the two load Jobs, `dex-config.yaml` (Dex's config as a template, the two users), `dex.yaml` (Deployment, Service), the tutor Deployment and Service, `otel-lgtm.yaml` (the telemetry backend with Grafana), `grafana/` (the tutor dashboard and its provider file) |
-| `docs/` | `kind-cluster.svg`: a diagram of the Kind cluster (what runs where, and the start order), shown in the README's Kind section; `observability.md`: the spans, the metrics, the dashboard's queries, a local backend, and a hosted-model cost estimate |
+| `docs/` | the details the README links to: `architecture.md` (the parts, a question's path, trust boundaries, decisions, the layout) with `components.svg`; `kind.md` with `kind-cluster.svg` (what runs where, and the start order); `postgres.md`; `api.md`; `eval.md` (the eval and its results); `observability.md` (the spans, the metrics, the dashboard's queries, a local backend, a hosted-model cost estimate); `development.md` (flags, tools, checks). The README is the short entry page: intro, quick start, the docs table, the headline eval result |
 | `.env` | database passwords written by `setup-postgres.sh`, ignored by git; the Kind cluster does not use it |
 | `.tmp/` | local scratch notes, ignored by git |
 

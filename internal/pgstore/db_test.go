@@ -2,7 +2,7 @@ package pgstore
 
 // These tests read the local tutor database as tutor_app, with the password
 // from TUTOR_APP_PASSWORD or from the repository's .env file. They need the two
-// tenants the README loads: School A (the whole corpus) and School B (only
+// tenants docs/postgres.md loads: School A (the whole corpus) and School B (only
 // plugins/extending/). When no database answers, they are skipped.
 // TUTOR_TEST_DB points them at another database.
 
@@ -60,7 +60,7 @@ func testDB(t *testing.T) (pool *pgxpool.Pool, schoolA, schoolB string) {
 			t.Fatal(err)
 		}
 		if !ok {
-			t.Fatalf("tenant %q not found; load it first (see the README)", name)
+			t.Fatalf("tenant %q not found; load it first (see docs/postgres.md)", name)
 		}
 		return id
 	}
@@ -100,7 +100,7 @@ func TestDBTenantSeesOnlyItsOwnChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(hitsB) == 0 {
-		t.Fatal("School B has no chunks; load it first (see the README)")
+		t.Fatal("School B has no chunks; load it first (see docs/postgres.md)")
 	}
 	var foreign []string
 	for _, h := range hitsB {

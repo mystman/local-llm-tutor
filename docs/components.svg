@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="890" viewBox="0 0 1280 890" role="img" aria-labelledby="title desc">
+  <title id="title">The tutor's parts: who calls it, its layers, and what it talks to</title>
+  <desc id="desc">Top: the callers, the eval in process, the browser and any HTTP client. Middle: the tutor process with its four handler layers, probes, page, tenant or token check, and the server, and below them the searcher, the Ollama clients and telemetry. Right: Dex, which signs users in and whose keys the token check fetches. Below the process: PostgreSQL, Ollama and otel-lgtm. Bottom: how the book becomes chunks, an index file and rows in PostgreSQL before the first question.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #111827; }
+      .h1 { font-size: 22px; font-weight: 700; }
+      .h2 { font-size: 15px; font-weight: 700; fill: #0B4F99; }
+      .sub { font-size: 13px; fill: #4B5563; }
+      .panel { font-size: 15px; font-weight: 700; }
+      .name { font-size: 12px; font-weight: 700; }
+      .t { font-size: 11px; fill: #374151; }
+      .s { font-size: 10px; fill: #4B5563; }
+      .lbl { font-size: 11px; fill: #374151; }
+      .arrow { stroke: #374151; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .then { stroke: #6B7280; stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
+      .process { fill: #F2F8FF; stroke: #007FFF; stroke-width: 2; }
+      .layer { fill: #E6F4F1; stroke: #0B7C74; stroke-width: 1.5; }
+      .box { fill: #FFFFFF; stroke: #9CA3AF; stroke-width: 1.2; }
+      .ext { fill: #F4F4F5; stroke: #A1A1AA; stroke-width: 1.5; }
+      .data { fill: #F7F5FE; stroke: #5B4BB5; stroke-width: 1.2; }
+      .frame { fill: #FFFFFF; stroke: #D1D5DB; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="890" fill="#FFFFFF"/>
+
+  <text class="h1" x="20" y="36">The tutor's parts: who calls it, its layers, and what it talks to</text>
+  <text class="sub" x="20" y="60">One Go process. Each run mode uses a subset: the in-memory store needs only Ollama; PostgreSQL, Dex and otel-lgtm are optional.</text>
+
+  <!-- ===================== Callers ===================== -->
+  <rect class="box" x="40" y="100" width="220" height="80" rx="8"/>
+  <text class="name" x="54" y="122">cmd/eval</text>
+  <text class="t" x="54" y="141">runs the same handler in process,</text>
+  <text class="t" x="54" y="158">without the layers above it</text>
+
+  <rect class="box" x="290" y="100" width="250" height="80" rx="8"/>
+  <text class="name" x="304" y="122">Browser</text>
+  <text class="t" x="304" y="141">the web form at GET /</text>
+  <text class="t" x="304" y="158">asks through /jobs</text>
+
+  <rect class="box" x="570" y="100" width="250" height="80" rx="8"/>
+  <text class="name" x="584" y="122">curl, any HTTP client</text>
+  <text class="t" x="584" y="141">/ask or /jobs; X-Tenant with -store pg,</text>
+  <text class="t" x="584" y="158">a bearer token with sign-in on</text>
+
+  <!-- Browser to Dex: sign-in, around the top -->
+  <path class="arrow" d="M415,100 L415,84 L1090,84 L1090,338"/>
+  <text class="lbl" x="1098" y="200">signs in</text>
+  <text class="lbl" x="1098" y="216">(code + PKCE)</text>
+
+  <!-- ===================== The process ===================== -->
+  <rect class="process" x="40" y="212" width="860" height="398" rx="12"/>
+  <text class="panel" x="116" y="236">cmd/tutor, one process</text>
+
+  <!-- Callers into the process -->
+  <path class="arrow" d="M70,180 L70,443 L98,443"/>
+  <text class="lbl" x="78" y="200">in process</text>
+  <path class="arrow" d="M415,180 L415,246"/>
+  <text class="lbl" x="423" y="200">HTTP</text>
+  <path class="arrow" d="M695,180 L695,246"/>
+  <text class="lbl" x="703" y="200">HTTP</text>
+
+  <rect class="layer" x="100" y="248" width="760" height="36" rx="6"/>
+  <text class="name" x="116" y="271">WithProbes</text>
+  <text class="t" x="310" y="271">GET /healthz; GET /readyz pings the database (with -store pg)</text>
+  <path class="then" d="M480,284 L480,298"/>
+
+  <rect class="layer" x="100" y="300" width="760" height="36" rx="6"/>
+  <text class="name" x="116" y="323">WithPage</text>
+  <text class="t" x="310" y="323">GET / serves the web form; GET /auth-config tells it where to sign in</text>
+  <path class="then" d="M480,336 L480,350"/>
+
+  <rect class="layer" x="100" y="352" width="760" height="50" rx="6"/>
+  <text class="name" x="116" y="373">RequireToken</text>
+  <text class="s" x="116" y="390">or RequireTenant</text>
+  <text class="t" x="310" y="373">only with -store pg: the tenant from the token's one group (sign-in on)</text>
+  <text class="t" x="310" y="390">or from X-Tenant; looked up in PostgreSQL; ID and name go into the context</text>
+  <path class="then" d="M480,402 L480,416"/>
+
+  <rect class="layer" x="100" y="418" width="760" height="50" rx="6"/>
+  <text class="name" x="116" y="439">internal/server</text>
+  <text class="s" x="116" y="456">/ask, /jobs</text>
+  <text class="t" x="310" y="439">answer(): search, threshold, prompt, chat, check the citations</text>
+  <text class="t" x="310" y="456">jobs kept in memory; spans answer and retrieval; counter tutor.questions</text>
+
+  <path class="arrow" d="M220,468 L220,492"/>
+  <text class="lbl" x="228" y="485">search</text>
+  <path class="arrow" d="M480,468 L480,492"/>
+  <text class="lbl" x="488" y="485">chat</text>
+
+  <rect class="box" x="100" y="494" width="240" height="84" rx="8"/>
+  <text class="name" x="114" y="515">Searcher (interface)</text>
+  <text class="t" x="114" y="533">retrieval: the in-memory index,</text>
+  <text class="t" x="114" y="549">loaded from .cache/index.json</text>
+  <text class="t" x="114" y="565">pgstore: one SQL query per search</text>
+
+  <rect class="box" x="360" y="494" width="240" height="84" rx="8"/>
+  <text class="name" x="374" y="515">internal/llm</text>
+  <text class="t" x="374" y="533">Ollama chat and embedding clients</text>
+  <text class="t" x="374" y="549">a span per call, with its tokens</text>
+  <text class="t" x="374" y="565">token and duration metrics</text>
+
+  <rect class="box" x="620" y="494" width="240" height="84" rx="8"/>
+  <text class="name" x="634" y="515">internal/telemetry</text>
+  <text class="t" x="634" y="533">OTLP exporters, set up by main</text>
+  <text class="s" x="634" y="549">only with OTEL_EXPORTER_OTLP_ENDPOINT</text>
+  <text class="t" x="634" y="565">tutor.tenant from the context</text>
+
+  <!-- Note on the layers -->
+  <text class="s" x="920" y="262">The four layers wrap each other:</text>
+  <text class="s" x="920" y="277">each answers its own paths</text>
+  <text class="s" x="920" y="292">and passes the rest down.</text>
+
+  <!-- Dex -->
+  <rect class="ext" x="940" y="340" width="300" height="80" rx="8"/>
+  <text class="name" x="954" y="362">Dex (Kind only)</text>
+  <text class="t" x="954" y="381">signs users in and issues tokens;</text>
+  <text class="t" x="954" y="398">the user's one group is the tenant</text>
+  <path class="arrow" d="M860,377 L938,377"/>
+  <text class="lbl" x="866" y="371">fetches keys</text>
+
+  <!-- ===================== Outside the process ===================== -->
+  <path class="arrow" d="M220,578 L220,648"/>
+  <text class="lbl" x="228" y="634">SQL as tutor_app</text>
+  <path class="arrow" d="M480,578 L480,648"/>
+  <text class="lbl" x="488" y="634">chat, embed</text>
+  <path class="arrow" d="M740,578 L740,648"/>
+  <text class="lbl" x="748" y="634">OTLP/HTTP</text>
+
+  <rect class="ext" x="100" y="650" width="240" height="80" rx="8"/>
+  <text class="name" x="114" y="672">PostgreSQL + pgvector</text>
+  <text class="t" x="114" y="691">row-level security keeps</text>
+  <text class="t" x="114" y="708">each tenant to its own chunks</text>
+
+  <rect class="ext" x="360" y="650" width="240" height="80" rx="8"/>
+  <text class="name" x="374" y="672">Ollama, on the host</text>
+  <text class="t" x="374" y="691">qwen3:8b for chat</text>
+  <text class="t" x="374" y="708">embeddinggemma-2:270m</text>
+
+  <rect class="ext" x="620" y="650" width="240" height="80" rx="8"/>
+  <text class="name" x="634" y="672">otel-lgtm</text>
+  <text class="t" x="634" y="691">traces and metrics, OTLP on :4318</text>
+  <text class="t" x="634" y="708">Grafana on :3000</text>
+
+  <!-- Legend -->
+  <rect class="frame" x="940" y="650" width="300" height="104" rx="8"/>
+  <rect class="layer" x="956" y="664" width="22" height="14" rx="3"/>
+  <text class="t" x="988" y="675">a handler layer</text>
+  <rect class="box" x="956" y="686" width="22" height="14" rx="3"/>
+  <text class="t" x="988" y="697">a caller or a Go package</text>
+  <rect class="ext" x="956" y="708" width="22" height="14" rx="3"/>
+  <text class="t" x="988" y="719">a separate program</text>
+  <rect class="data" x="956" y="730" width="22" height="14" rx="3"/>
+  <text class="t" x="988" y="741">a step before the first question</text>
+
+  <!-- ===================== Before the first question ===================== -->
+  <path class="arrow" d="M780,796 L780,752 L160,752 L160,732"/>
+  <text class="lbl" x="300" y="747">writes one tenant's chunks as tutor_owner</text>
+
+  <text class="h2" x="40" y="782">Before the first question</text>
+
+  <rect class="data" x="100" y="796" width="160" height="70" rx="8"/>
+  <text class="name" x="114" y="818">corpus/</text>
+  <text class="t" x="114" y="836">the Kubebuilder book,</text>
+  <text class="t" x="114" y="852">fetched at a pinned commit</text>
+  <path class="arrow" d="M260,831 L298,831"/>
+  <text class="lbl" x="279" y="824" text-anchor="middle">cut</text>
+
+  <rect class="data" x="300" y="796" width="160" height="70" rx="8"/>
+  <text class="name" x="314" y="818">internal/retrieval</text>
+  <text class="t" x="314" y="836">chunks of at most 300</text>
+  <text class="t" x="314" y="852">words, along headings</text>
+  <path class="arrow" d="M460,831 L498,831"/>
+  <text class="lbl" x="479" y="824" text-anchor="middle">embed</text>
+
+  <rect class="data" x="500" y="796" width="160" height="70" rx="8"/>
+  <text class="name" x="514" y="818">.cache/index.json</text>
+  <text class="t" x="514" y="836">rebuilt when the model</text>
+  <text class="t" x="514" y="852">or the corpus changes</text>
+  <path class="arrow" d="M660,831 L698,831"/>
+  <text class="lbl" x="679" y="824" text-anchor="middle">read</text>
+
+  <rect class="data" x="700" y="796" width="160" height="70" rx="8"/>
+  <text class="name" x="714" y="818">cmd/load</text>
+  <text class="t" x="714" y="836">one tenant per run;</text>
+  <text class="t" x="714" y="852">a Job per tenant in Kind</text>
+</svg>

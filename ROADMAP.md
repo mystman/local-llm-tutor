@@ -4,7 +4,7 @@ Planned extensions, in the order they are meant to be done.
 
 ## 1. pgvector instead of the in-memory index
 
-Done (2026-12-07): kept alongside the in-memory index and chosen with `-store pg`; see the README.
+Done (2026-12-07): kept alongside the in-memory index and chosen with `-store pg`; see `docs/postgres.md`.
 
 Store the chunks and their embeddings in PostgreSQL with the pgvector extension, and search with a SQL query instead of comparing the question with every chunk in Go.
 
@@ -17,7 +17,7 @@ Two made-up tenants share the table and are kept apart by PostgreSQL row-level s
 
 ## 2. Long calls as jobs
 
-Done (2026-12-07): `POST /jobs` and `GET /jobs/{id}` next to `/ask`, which stays as it is because the eval reads its answer directly; see the README.
+Done (2026-12-07): `POST /jobs` and `GET /jobs/{id}` next to `/ask`, which stays as it is because the eval reads its answer directly; see `docs/api.md`.
 
 `POST /jobs` returns a job ID at once, and the answer is fetched later with `GET /jobs/{id}`.
 
@@ -35,7 +35,7 @@ One HTML page served by the service, so a question can be tried from a browser w
 
 ## 4. Kind cluster
 
-Done (2026-12-08): `scripts/kind.sh` (`make kind-deploy` and the other `kind-` targets), the manifests in `deploy/`, the image from `Containerfile`; see the README.
+Done (2026-12-08): `scripts/kind.sh` (`make kind-deploy` and the other `kind-` targets), the manifests in `deploy/`, the image from `Containerfile`; see `docs/kind.md`.
 
 Everything except Ollama runs in a local Kind cluster on Podman: PostgreSQL, two Jobs that load the tenants' chunks, and the service with `-store pg`. Ollama stays on the host.
 
@@ -45,7 +45,7 @@ Everything except Ollama runs in a local Kind cluster on Podman: PostgreSQL, two
 
 ## 5. Sign-in with Dex
 
-Done (2026-12-08): `deploy/dex.yaml`, the token check in `internal/server/token.go`, the three `-oidc-*` flags, and a Sign in button on the web form; see the README.
+Done (2026-12-08): `deploy/dex.yaml`, the token check in `internal/server/token.go`, the three `-oidc-*` flags, and a Sign in button on the web form; see `docs/kind.md`.
 
 In the Kind cluster, `/ask` and `/jobs` answer only requests with a token from Dex, and the tenant comes from the token instead of the `X-Tenant` header. The web form signs in with the authorization code flow and PKCE. Without the flags, the service works as before.
 
