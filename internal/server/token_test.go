@@ -115,6 +115,9 @@ func TestRequireToken(t *testing.T) {
 				if !ok {
 					t.Error("next handler ran without a tenant")
 				}
+				if name, _ := tenant.Name(r.Context()); name != "School A" {
+					t.Errorf("tenant name = %q, want %q", name, "School A")
+				}
 				seen = id
 			})
 			req := httptest.NewRequest(http.MethodPost, "/ask", nil)

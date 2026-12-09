@@ -10,7 +10,7 @@ import (
 	"github.com/mystman/local-llm-tutor/internal/tenant"
 )
 
-// RequireToken passes a request on with its tenant's ID in the context, taken
+// RequireToken passes a request on with its tenant's ID and name in the context, taken
 // from a signed token instead of the X-Tenant header. It replaces
 // RequireTenant when sign-in is on.
 //
@@ -64,7 +64,7 @@ func RequireToken(next http.Handler, verifier *oidc.IDTokenVerifier, lookup Tena
 			writeError(w, http.StatusForbidden, "the token names no tenant")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(tenant.With(r.Context(), id)))
+		next.ServeHTTP(w, r.WithContext(tenant.WithName(tenant.With(r.Context(), id), claims.Groups[0])))
 	})
 }
 

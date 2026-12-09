@@ -19,6 +19,7 @@ import (
 	"github.com/mystman/local-llm-tutor/internal/pgstore"
 	"github.com/mystman/local-llm-tutor/internal/retrieval"
 	"github.com/mystman/local-llm-tutor/internal/server"
+	"github.com/mystman/local-llm-tutor/internal/telemetry"
 )
 
 // The local models. scripts/setup-ollama.sh pulls both.
@@ -82,6 +83,24 @@ func run() error {
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
+
+	// Traces and metrics, only when OTEL_EXPORTER_OTLP_ENDPOINT is set. Before
+	// the clients and the handler, which take the providers it installs.
+	stopTelemetry, err := telemetry.Setup(context.Background(), "tutor", logger)
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() {
+		// Runs last: sends the spans and metrics of the final requests.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := stopTelemetry(ctx); err != nil {
+			logger.Warn("telemetry shutdown", "error", err)
+		}
+	}()
+	if endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); endpoint != "" {
+		logger.Info("telemetry on", "endpoint", endpoint)
+	}
 
 	client, err := llm.NewOllama(chatModel)
 	if err != nil {

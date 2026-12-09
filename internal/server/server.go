@@ -9,6 +9,10 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/mystman/local-llm-tutor/internal/llm"
 	"github.com/mystman/local-llm-tutor/internal/retrieval"
 )
@@ -37,11 +41,19 @@ type Server struct {
 	logger   *slog.Logger
 	cfg      Config
 	jobs     *jobStore
+	tel      serverInstruments
 }
 
-// New returns the HTTP handler for the whole service.
+// New returns the HTTP handler for the whole service. Spans and metrics go to
+// the global providers, which telemetry.Setup installs when an OTLP endpoint
+// is set; otherwise they are dropped.
 func New(client llm.Client, searcher Searcher, logger *slog.Logger, cfg Config) http.Handler {
-	s := &Server{client: client, searcher: searcher, logger: logger, cfg: cfg, jobs: newJobStore()}
+	return newHandler(client, searcher, logger, cfg, otel.GetTracerProvider(), otel.GetMeterProvider())
+}
+
+// newHandler is New with the providers given, for tests.
+func newHandler(client llm.Client, searcher Searcher, logger *slog.Logger, cfg Config, tp trace.TracerProvider, mp metric.MeterProvider) http.Handler {
+	s := &Server{client: client, searcher: searcher, logger: logger, cfg: cfg, jobs: newJobStore(), tel: newServerInstruments(tp, mp)}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /ask", s.handleAsk)

@@ -9,12 +9,19 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/mystman/local-llm-tutor/internal/llm"
 	"github.com/mystman/local-llm-tutor/internal/retrieval"
+	"github.com/mystman/local-llm-tutor/internal/telemetry"
 )
 
 // Limits for one request. Starting values, not tuned.
@@ -107,14 +114,43 @@ func readQuestion(w http.ResponseWriter, r *http.Request, log *slog.Logger) (str
 // ctx, and returns the HTTP status and body of the result: the statuses of
 // handleAsk from 200 on. Status 0 means the caller left and nobody waits for
 // an answer.
-func (s *Server) answer(ctx context.Context, log *slog.Logger, question string) (int, any) {
+//
+// It is one "answer" span, with the search and each model call under it, and
+// one count in tutor.questions by tenant and outcome.
+func (s *Server) answer(ctx context.Context, log *slog.Logger, question string) (status int, body any) {
+	tenantAttrs := telemetry.Tenant(ctx)
+	ctx, span := s.tel.tracer.Start(ctx, spanAnswer, trace.WithAttributes(tenantAttrs...))
+	if sc := span.SpanContext(); sc.HasTraceID() {
+		log = log.With("trace_id", sc.TraceID().String())
+	}
+	var (
+		outcome  = outcomeError // changed before every other return
+		topScore float64
+		attempts int
+	)
+	defer func() {
+		if status == 0 {
+			outcome = outcomeCanceled
+		}
+		span.SetAttributes(
+			attribute.String(attrOutcome, outcome),
+			attribute.Bool(attrRefused, outcome == outcomeThreshold || outcome == outcomeNoSources),
+			attribute.Float64(attrTopScore, topScore),
+			attribute.Int(attrAttempts, attempts),
+		)
+		if status >= 500 {
+			span.SetStatus(codes.Error, http.StatusText(status))
+		}
+		span.End()
+		s.tel.questions.Add(ctx, 1, metric.WithAttributes(slices.Concat(tenantAttrs, []attribute.KeyValue{attribute.String(attrOutcome, outcome)})...))
+	}()
+
 	start := time.Now()
 	searchStart := time.Now()
-	hits, err := s.searcher.Search(ctx, question, s.cfg.TopK)
+	hits, err := s.search(ctx, question)
 	if err != nil {
 		return upstreamError(log, "search", err)
 	}
-	var topScore float64
 	if len(hits) > 0 {
 		topScore = hits[0].Score
 		log.Info("search done", "hits", len(hits), "top_id", hits[0].Chunk.ID, "top_score", topScore,
@@ -126,6 +162,7 @@ func (s *Server) answer(ctx context.Context, log *slog.Logger, question string) 
 	if len(hits) == 0 || topScore < s.cfg.MinScore {
 		log.Info("refused: best passage below the score threshold", "top_score", topScore, "min_score", s.cfg.MinScore,
 			"total_ms", time.Since(start).Milliseconds())
+		outcome = outcomeThreshold
 		return http.StatusOK, askResponse{
 			Answer: refusalText, Sources: []string{}, Confidence: "low", Refused: true, TopScore: topScore,
 		}
@@ -138,7 +175,6 @@ func (s *Server) answer(ctx context.Context, log *slog.Logger, question string) 
 		res      llm.Result
 		ans      askResponse
 		checkErr error
-		attempts int
 	)
 	for attempts < maxAttempts {
 		attempts++
@@ -148,7 +184,8 @@ func (s *Server) answer(ctx context.Context, log *slog.Logger, question string) 
 		if err != nil {
 			return upstreamError(log.With("attempts", attempts), "model call", err)
 		}
-		log.Info("model replied", "attempt", attempts, "model", res.Model, "duration_ms", res.Duration.Milliseconds())
+		log.Info("model replied", "attempt", attempts, "model", res.Model, "duration_ms", res.Duration.Milliseconds(),
+			"input_tokens", res.InputTokens, "output_tokens", res.OutputTokens)
 		ans, checkErr = parseAnswer(res.Answer)
 		if checkErr == nil {
 			checkErr = checkSources(ans.Sources, allowed)
@@ -176,11 +213,35 @@ func (s *Server) answer(ctx context.Context, log *slog.Logger, question string) 
 	if len(ans.Sources) == 0 {
 		// The model found nothing in the passages that supports an answer.
 		ans.Refused = true
+		outcome = outcomeNoSources
 		log.Info("refused: the model cited no passage")
 	} else {
+		outcome = outcomeAnswered
 		log.Info("answered", "sources", len(ans.Sources))
 	}
 	return http.StatusOK, ans
+}
+
+// search runs the search as one "retrieval" span and records its duration.
+// The question's embedding is a span under it.
+func (s *Server) search(ctx context.Context, question string) ([]retrieval.Hit, error) {
+	labels := []attribute.KeyValue{attribute.String(telemetry.AttrOperation, opRetrieval)}
+	start := time.Now()
+	ctx, span := s.tel.tracer.Start(ctx, spanRetrieval, trace.WithTimestamp(start),
+		trace.WithAttributes(slices.Concat(labels, []attribute.KeyValue{attribute.Int(attrTopK, s.cfg.TopK)})...))
+	hits, err := s.searcher.Search(ctx, question, s.cfg.TopK)
+	end := time.Now()
+	defer span.End(trace.WithTimestamp(end))
+	if err != nil {
+		et := attribute.String(telemetry.AttrErrorType, llm.ErrorType(err))
+		span.SetAttributes(et)
+		span.SetStatus(codes.Error, err.Error())
+		labels = append(labels, et)
+	} else {
+		span.SetAttributes(attribute.Int(attrHits, len(hits)))
+	}
+	s.tel.retrievalDuration.Record(ctx, end.Sub(start).Seconds(), metric.WithAttributes(slices.Concat(labels, telemetry.Tenant(ctx))...))
+	return hits, err
 }
 
 // reject logs and answers a request that is wrong before any search or model call.
@@ -211,7 +272,8 @@ func upstreamError(log *slog.Logger, what string, err error) (int, any) {
 }
 
 // newRequestID returns a short random ID that ties all log lines of one
-// request together. It is a request ID, not a distributed trace ID.
+// request together. It is a request ID, not a trace ID: with telemetry on,
+// the log lines of an answer also carry trace_id.
 func newRequestID() string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
