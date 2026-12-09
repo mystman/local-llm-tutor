@@ -23,6 +23,7 @@ resources:
   - load-jobs.yaml
   - dex.yaml
   - tutor.yaml
+  - otel-lgtm.yaml
 
 # Each name gets a hash of the content, and kustomize writes the new name into
 # the pods that use it, so a change starts those pods again.
@@ -33,3 +34,7 @@ configMapGenerator:
   - name: dex-config
     files:
       - config.yaml=dex-config.yaml
+  - name: otel-lgtm-dashboards
+    files:
+      - provider.yaml=grafana/provider.yaml
+      - tutor.json=grafana/tutor-dashboard.json

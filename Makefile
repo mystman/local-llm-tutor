@@ -39,7 +39,7 @@ kind-image: ## build the image and load it into the cluster (kind-deploy does th
 kind-deploy: ## kind-up and kind-image, then apply deploy/ in one go and wait until it runs
 	bash scripts/kind.sh deploy
 
-kind-forward: ## port-forwards to the tutor (8081) and Dex (5556), restarted when a pod is replaced; Ctrl-C stops both
+kind-forward: ## port-forwards to the tutor (8081), Dex (5556) and Grafana (3000), restarted when a pod is replaced; Ctrl-C stops all three
 	bash scripts/kind.sh forward
 
 kind-down: ## delete the cluster with its database and passwords

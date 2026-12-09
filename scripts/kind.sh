@@ -9,9 +9,9 @@
 #   deploy   make kind-deploy   up and image, then the Secrets and two ConfigMaps, and deploy/ in
 #                               one kubectl apply -k; everything starts at once, and the script
 #                               waits at the end only to report
-#   forward  make kind-forward  the port-forwards to the tutor (8081) and Dex (5556) in this
-#                               terminal, each started again when its pod is replaced; Ctrl-C
-#                               stops both
+#   forward  make kind-forward  the port-forwards to the tutor (8081), Dex (5556) and Grafana
+#                               (3000) in this terminal, each started again when its pod is
+#                               replaced; Ctrl-C stops all three
 #   down     make kind-down     deletes the cluster with everything in it
 #
 # All steps are safe to run again. The image tag is dev- and the start of the image ID: an
@@ -196,26 +196,29 @@ cmd_deploy() {
 
   # Nothing below starts anything: the order comes from the init containers, which wait for
   # PostgreSQL. The script only waits until all is running, and stops at the first failure.
-  say "waiting for PostgreSQL, the two load Jobs (each embeds the book through Ollama), Dex and the tutor"
+  say "waiting for PostgreSQL, the two load Jobs (each embeds the book through Ollama), Dex, the tutor and otel-lgtm"
   k -n "$NS" rollout status statefulset/postgres --timeout=10m
   wait_job load-school-a
   wait_job load-school-b
   k -n "$NS" rollout status deployment/dex --timeout=5m
   k -n "$NS" rollout status deployment/tutor --timeout=5m
+  # The first deploy pulls the otel-lgtm image (about 890 MB), hence the longer wait.
+  k -n "$NS" rollout status deployment/otel-lgtm --timeout=10m
 
-  say "done. Start the port-forwards (one terminal, Ctrl-C stops both):"
+  say "done. Start the port-forwards (one terminal, Ctrl-C stops all three):"
   printf '    make kind-forward\n'
   say "then open http://localhost:8081/ (localhost, not 127.0.0.1: Dex sends the browser back there)"
   say "and sign in as alice@school-a.example or bob@school-b.example. Their passwords:"
   printf "    kubectl --context kind-%s -n %s get secret tutor-dex -o jsonpath='{.data.ALICE_PASSWORD}' | base64 -d; echo\n" "$CLUSTER" "$NS"
   printf "    kubectl --context kind-%s -n %s get secret tutor-dex -o jsonpath='{.data.BOB_PASSWORD}' | base64 -d; echo\n" "$CLUSTER" "$NS"
+  say "Grafana, with the dashboard \"Tutor: tokens and questions\": http://localhost:3000/"
 }
 
-# forward: both port-forwards, each in a loop that starts it again when it ends. A port-forward
+# forward: the three port-forwards, each in a loop that starts it again when it ends. A port-forward
 # to a Service holds on to one pod: when that pod is replaced (a new image, a changed config),
 # the next connection through it fails and kubectl ends. The loop starts a new one after 2 s,
 # which finds the new pod; until then requests fail (about 3 s in a test on 2026-12-08).
-# Ctrl-C stops both.
+# Ctrl-C stops all three.
 forward_loop() {
   local target="$1" ports="$2" child=""
   # The loop runs in a subshell; on TERM it stops its own kubectl first.
@@ -233,16 +236,17 @@ forward_loop() {
 
 cmd_forward() {
   need kubectl
-  k -n "$NS" get service tutor dex >/dev/null 2>&1 \
-    || die "no tutor and dex Services in cluster $CLUSTER; run make kind-deploy first"
-  local tutor_loop dex_loop
+  k -n "$NS" get service tutor dex otel-lgtm >/dev/null 2>&1 \
+    || die "no tutor, dex and otel-lgtm Services in cluster $CLUSTER; run make kind-deploy first"
+  local tutor_loop dex_loop lgtm_loop
   forward_loop service/tutor 8081:8080 & tutor_loop=$!
   forward_loop service/dex 5556:5556 & dex_loop=$!
+  forward_loop service/otel-lgtm 3000:3000 & lgtm_loop=$!
   # The PIDs go into the trap now: the local variables are gone when the EXIT trap runs.
   # shellcheck disable=SC2064
-  trap "kill $tutor_loop $dex_loop 2>/dev/null; cleanup" EXIT
+  trap "kill $tutor_loop $dex_loop $lgtm_loop 2>/dev/null; cleanup" EXIT
   trap 'exit 130' INT TERM
-  say "open http://localhost:8081/ ; Ctrl-C stops both port-forwards"
+  say "open http://localhost:8081/ (the tutor) and http://localhost:3000/ (Grafana); Ctrl-C stops all three port-forwards"
   wait
 }
 

@@ -1,0 +1,110 @@
+# The telemetry backend: grafana/otel-lgtm, one image with the OpenTelemetry
+# Collector, Prometheus (metrics), Tempo (traces), Loki, Pyroscope and Grafana.
+# Made for development, demo and testing, which is what this is.
+#
+# The tutor sends traces and metrics over OTLP/HTTP to port 4318
+# (OTEL_EXPORTER_OTLP_ENDPOINT in config.env); Grafana on port 3000 is reached
+# through make kind-forward. Grafana lets anyone in as admin, the image's
+# default: only the port-forward on this machine reaches it.
+#
+# Data lives in an emptyDir, so a new pod starts empty. The tutor dashboard is
+# provisioned from grafana/ (generated ConfigMap otel-lgtm-dashboards); a
+# change to it starts a new pod. The node pulls the image (about 890 MB for arm64) on the
+# first deploy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-lgtm
+  namespace: tutor
+spec:
+  replicas: 1
+  # Recreate: two pods would split the data between them.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: otel-lgtm
+  template:
+    metadata:
+      labels:
+        app: otel-lgtm
+    spec:
+      securityContext:
+        # Not root. The image makes its files writable for group 0 so that it
+        # runs under any UID (its Dockerfile, "Support running as an arbitrary
+        # UID"), so the group is 0.
+        runAsUser: 10001
+        runAsGroup: 0
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: otel-lgtm
+          image: docker.io/grafana/otel-lgtm:0.42.0
+          ports:
+            - name: grafana
+              containerPort: 3000
+            - name: otlp-http
+              containerPort: 4318
+          # The image's own check: the start script's ready file, then each
+          # component's health endpoint.
+          readinessProbe:
+            exec:
+              command: ["/otel-lgtm/docker/healthcheck.sh"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # About 620 MB in use after a few questions (measured 2026-12-09 in
+          # Kind); the limit leaves room for Grafana's plugins and more data.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 640Mi
+            limits:
+              memory: 1536Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            # The components write into /otel-lgtm (Grafana's plugins) and
+            # /tmp besides /data, so the root file system stays writable.
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            # Tempo 3.1.1 also writes a shutdown marker under /var/tempo, which
+            # the image's config does not move to /data; without this mount it
+            # stops at start as a non-root user (seen 2026-12-09).
+            - name: tempo-marker
+              mountPath: /var/tempo
+            # The provider file goes next to the image's own, which stays.
+            - name: dashboards
+              mountPath: /otel-lgtm/grafana/conf/provisioning/dashboards/tutor.yaml
+              subPath: provider.yaml
+              readOnly: true
+            - name: dashboards
+              mountPath: /otel-lgtm/tutor-dashboards
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tempo-marker
+          emptyDir: {}
+        - name: dashboards
+          configMap:
+            name: otel-lgtm-dashboards
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-lgtm
+  namespace: tutor
+spec:
+  selector:
+    app: otel-lgtm
+  ports:
+    - name: grafana
+      port: 3000
+      targetPort: grafana
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http

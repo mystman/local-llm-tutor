@@ -102,16 +102,16 @@ curl -s -X POST localhost:8080/ask -H 'X-Tenant: School A' -d '{"question":"What
 
 ![The Kind cluster: what runs where, and what waits for what](docs/kind-cluster.svg)
 
-Everything except Ollama can also run in a local [Kind](https://kind.sigs.k8s.io) cluster on Podman: PostgreSQL, two Jobs that load School A and School B, [Dex](https://dexidp.io) for sign-in, and the tutor with `-store pg`. In the cluster only signed-in users can ask, and the tenant comes from the sign-in. The image is built locally and copied into the cluster, so no registry is needed. `make kind-deploy` applies all of `deploy/` in one go, and everything starts at once, as the diagram shows. Nothing from the PostgreSQL store above is needed: the first deploy makes the database passwords and the two users' passwords at random and keeps them only in the cluster, in the Secrets `tutor-db` and `tutor-dex`.
+Everything except Ollama can also run in a local [Kind](https://kind.sigs.k8s.io) cluster on Podman: PostgreSQL, two Jobs that load School A and School B, [Dex](https://dexidp.io) for sign-in, the tutor with `-store pg`, and `otel-lgtm`, an OpenTelemetry backend with Grafana for the tutor's traces and token counts. In the cluster only signed-in users can ask, and the tenant comes from the sign-in. The image is built locally and copied into the cluster, so no registry is needed. `make kind-deploy` applies all of `deploy/` in one go, and everything starts at once, as the diagram shows. Nothing from the PostgreSQL store above is needed: the first deploy makes the database passwords and the two users' passwords at random and keeps them only in the cluster, in the Secrets `tutor-db` and `tutor-dex`.
 
 ```sh
 make kind-deploy     # the cluster when missing, the image, then deploy/ in one apply; safe to run again
-make kind-forward    # the port-forwards to the tutor (8081) and Dex (5556) in one terminal; Ctrl-C stops both
+make kind-forward    # the port-forwards to the tutor (8081), Dex (5556) and Grafana (3000) in one terminal; Ctrl-C stops all three
 kubectl --context kind-tutor -n tutor get secret tutor-dex -o jsonpath='{.data.ALICE_PASSWORD}' | base64 -d; echo
 make kind-down       # deletes the cluster with its data and passwords
 ```
 
-`make kind-up` and `make kind-image` run the first two steps alone: the cluster, and the image built and loaded. A port-forward holds on to one pod: when a deploy replaces the tutor or Dex pod, requests through it fail for a few seconds (about 3 s in a test, 2026-12-08) while `make kind-forward` starts that port-forward again; after that they go to the new pod.
+`make kind-up` and `make kind-image` run the first two steps alone: the cluster, and the image built and loaded. A port-forward holds on to one pod: when a deploy replaces the tutor, Dex or `otel-lgtm` pod, requests through it fail for a few seconds (about 3 s in a test, 2026-12-08) while `make kind-forward` starts that port-forward again; after that they go to the new pod.
 
 Then open `http://localhost:8081/` and sign in as `alice@school-a.example` (School A) or `bob@school-b.example` (School B, password in `BOB_PASSWORD`). Use `localhost`, not `127.0.0.1`: Dex sends the browser back to `http://localhost:8081/` only. The `curl` examples above do not work in the cluster, because they carry no token.
 
@@ -123,6 +123,10 @@ Then open `http://localhost:8081/` and sign in as `alice@school-a.example` (Scho
 - The manifests are in `deploy/`, with `kustomization.yaml` listing them. The addresses are in `deploy/config.env` and Dex's config in `deploy/dex-config.yaml`. Kustomize makes a ConfigMap of each with a hash of the content in its name and writes that name into the pods, so a change starts those pods again on the next deploy. The ConfigMaps from `db/`, `corpus/files.txt` and the commit in `scripts/fetch-corpus.sh` are made by the script, because kustomize reads files only inside `deploy/`. Later deploys keep both Secrets, because the database was created with its passwords.
 - The image tag is `dev-` and the start of the image ID. An unchanged image keeps its tag, so a deploy without code changes starts no pod again; after a code change the tutor gets a new pod. The script applies a small overlay in `.cache/kind/` that sets the tag; `deploy/` alone names `:dev`. Old images stay in the node until the cluster is deleted.
 - Sign-in: the web form signs in at Dex with the authorization code flow and PKCE, keeps the token only in the page, and sends it to `/jobs` as `Authorization: Bearer`. The tutor checks the token's signature against Dex's keys, its issuer (`http://localhost:5556/dex`, the address the browser uses), its audience (`tutor-web`, the form's client) and its expiry; it fetches the keys inside the cluster. The tenant is the user's one group in the token. The two users are made up and listed in `deploy/dex-config.yaml`. Dex keeps its keys in memory, so after a Dex restart earlier sign-ins no longer pass and the form asks to sign in again.
+
+## Token usage and traces
+
+The tutor reports each question with OpenTelemetry: a trace with the search, the embedding and each chat call with its token counts, and counters of tokens and questions per tenant, following the GenAI semantic conventions (still in Development). In Kind, Grafana on `http://localhost:3000/` shows the dashboard "Tutor: tokens and questions": tokens by tenant, questions by outcome, what the threshold refusals save. Without `OTEL_EXPORTER_OTLP_ENDPOINT` nothing is sent. What is measured, the queries, how to run the backend locally, and an estimate of what a hosted model would cost: [docs/observability.md](docs/observability.md).
 
 ## API
 
@@ -146,7 +150,7 @@ Then open `http://localhost:8081/` and sign in as `alice@school-a.example` (Scho
 | 503 | the Ollama server cannot be reached; with `-store pg`, the tenant could not be checked |
 | 504 | the deadline passed before search or model finished |
 
-The answers of `POST /ask` and `POST /jobs` carry an `X-Request-ID` header that also appears in the logs. Other responses carry none, including requests turned away by the `X-Tenant` or token check before they reach these handlers.
+The answers of `POST /ask` and `POST /jobs` carry an `X-Request-ID` header that also appears in the logs. Other responses carry none, including requests turned away by the `X-Tenant` or token check before they reach these handlers. With telemetry on, the log lines of a question also carry `trace_id`.
 
 `GET /healthz` returns 200 while the service runs. `GET /readyz` returns 200, or 503 when the database does not answer; with the in-memory store it is always 200. Neither needs `X-Tenant` or a token.
 
@@ -215,18 +219,19 @@ a rate, on 29 questions and one model.
 | `cmd/eval/` | the eval runner and its report |
 | `cmd/chunks/`, `cmd/search/` | the two inspection tools above |
 | `cmd/load/` | loads the chunks into PostgreSQL for one tenant |
-| `internal/llm/` | chat and embedding interfaces, Ollama clients |
+| `internal/llm/` | chat and embedding interfaces, Ollama clients, their spans and token metrics |
 | `internal/retrieval/` | chunking, the embedding index, search |
 | `internal/pgstore/` | search in PostgreSQL, tenant lookup |
-| `internal/tenant/` | the request's tenant in its context |
-| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the web form and `/auth-config`, the `X-Tenant` check, the token check, the `/healthz` and `/readyz` probes, input checks, error mapping |
+| `internal/tenant/` | the request's tenant (ID and name) in its context |
+| `internal/telemetry/` | turns OpenTelemetry on when an OTLP endpoint is set; shared attribute names |
+| `internal/server/` | the `/ask` and `/jobs` handlers, the job store, the web form and `/auth-config`, the `X-Tenant` check, the token check, the `/healthz` and `/readyz` probes, input checks, error mapping, the `answer` and `retrieval` spans and the question counter |
 | `internal/eval/` | question set, checks and metrics |
 | `eval/` | the questions and the injection test document |
 | `db/` | the PostgreSQL schema: tables, roles, row-level security, an HNSW index; a demo of which index a tenant's search uses |
 | `corpus/` | the list of book pages used and the attribution; the fetched sources are not committed |
 | `Containerfile` | the image: the `tutor` and `load` binaries on an empty base, run as a non-root user |
-| `deploy/` | the Kubernetes manifests for the Kind cluster, applied together with kustomize; the addresses and Dex's config |
-| `docs/` | `kind-cluster.svg`: the Kind cluster, what runs where and in which order it starts |
+| `deploy/` | the Kubernetes manifests for the Kind cluster, applied together with kustomize; the addresses and Dex's config; `otel-lgtm` and, in `grafana/`, the tutor dashboard |
+| `docs/` | `kind-cluster.svg`: the Kind cluster, what runs where and in which order it starts; `observability.md`: token usage and traces |
 | `scripts/` | Ollama setup, corpus fetch, full eval run, PostgreSQL setup and schema, the Kind cluster (`kind.sh`: up, image, deploy, forward, down) |
 | `Makefile` | short names for the scripts and the checks; `make` lists them |
 

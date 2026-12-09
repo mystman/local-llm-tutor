@@ -55,12 +55,14 @@ In the Kind cluster, `/ask` and `/jobs` answer only requests with a token from D
 
 ## 6. Token usage and traces
 
+Done (2026-12-10): `internal/telemetry`, the spans and metrics in `internal/llm` and `internal/server`, `deploy/otel-lgtm.yaml` with a provisioned Grafana dashboard (`deploy/grafana/`), and `make kind-forward` adds Grafana on port 3000; see `docs/observability.md`.
+
 Count the tokens each request uses, per tenant, and trace where its time goes: embedding the question, the search, and the chat call. The service reports both with OpenTelemetry, to a backend in the Kind cluster.
 
 - Shows: what a question costs in tokens and time, per tenant (showback: who used how much, without billing), and what the threshold refusals save, since they never call the chat model. A hosted model's price would appear only as a labelled estimate.
 - Shows also: the OpenTelemetry semantic conventions for generative AI on a real service: a span per model call with its token counts, and totals taken from metrics, not from summed spans. The conventions are still in Development status (checked 2026-12-08).
-- Needs: the token counts Ollama already returns (`prompt_eval_count`, `eval_count`), which the client does not read yet; the OpenTelemetry Go SDK; a backend such as the `grafana/otel-lgtm` image, which is made for development and testing.
-- Check before starting: whether `eval_count` includes qwen3's thinking tokens, whether a Go package carries the new attribute names, and how much memory the backend needs in Kind.
+- Needs: the token counts Ollama returns (`prompt_eval_count`, `eval_count`); the OpenTelemetry Go SDK; a backend such as the `grafana/otel-lgtm` image, which is made for development and testing.
+- The answers to the open questions: `eval_count` includes the thinking tokens (measured), so `gen_ai.usage.output_tokens` takes it as is. No Go package carries the GenAI names of the conventions v0.1.0, so they are constants in the code. The `otel-lgtm` pod used about 620 MB in Kind (measured 2026-12-09).
 
 ## 7. An MCP server
 
