@@ -63,7 +63,12 @@ func run() error {
 	oidcIssuer := flag.String("oidc-issuer", "", "sign-in: the issuer (iss) every token must carry, the identity provider's address as the browser reaches it; the three -oidc flags together turn sign-in on, with -store pg")
 	oidcJWKS := flag.String("oidc-jwks", "", "sign-in: where the service fetches the identity provider's signing keys")
 	oidcClient := flag.String("oidc-client", "", "sign-in: the web form's client ID, which every token must carry in aud")
+	thinkFlag := flag.String("think", string(llm.ThinkDefault), "whether the chat model thinks before it answers: default (the model's choice; qwen3 thinks), on or off")
 	flag.Parse()
+	think, err := llm.ParseThink(*thinkFlag)
+	if err != nil {
+		return fmt.Errorf("-%w", err)
+	}
 	signIn := *oidcIssuer != "" || *oidcJWKS != "" || *oidcClient != ""
 	switch {
 	case *store != "memory" && *store != "pg":
@@ -102,7 +107,7 @@ func run() error {
 		logger.Info("telemetry on", "endpoint", endpoint)
 	}
 
-	client, err := llm.NewOllama(chatModel)
+	client, err := llm.NewOllama(chatModel, think)
 	if err != nil {
 		return err
 	}
@@ -167,7 +172,7 @@ func run() error {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", srv.Addr, "timeout", timeout.String(), "top_k", *topK, "min_score", *minScore)
+		logger.Info("listening", "addr", srv.Addr, "timeout", timeout.String(), "top_k", *topK, "min_score", *minScore, "think", think)
 		serveErr <- srv.ListenAndServe()
 	}()
 

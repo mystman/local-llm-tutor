@@ -23,10 +23,44 @@ import (
 // ErrUnavailable means the model server could not be reached.
 var ErrUnavailable = errors.New("model server unavailable")
 
+// Think says whether a thinking model such as qwen3 thinks before it
+// answers. Ollama counts the thinking tokens in eval_count, so the choice
+// changes the output tokens.
+type Think string
+
+const (
+	// ThinkDefault leaves think unset in the request: the model's default,
+	// which for qwen3 is to think.
+	ThinkDefault Think = "default"
+	ThinkOn      Think = "on"
+	ThinkOff     Think = "off"
+)
+
+// ParseThink reads the value of a -think flag.
+func ParseThink(s string) (Think, error) {
+	switch t := Think(s); t {
+	case ThinkDefault, ThinkOn, ThinkOff:
+		return t, nil
+	}
+	return "", fmt.Errorf("think must be %s, %s or %s, got %q", ThinkDefault, ThinkOn, ThinkOff, s)
+}
+
+// request returns the value of the request's think field; nil leaves it out.
+func (t Think) request() *api.ThinkValue {
+	switch t {
+	case ThinkOn:
+		return &api.ThinkValue{Value: true}
+	case ThinkOff:
+		return &api.ThinkValue{Value: false}
+	}
+	return nil
+}
+
 // Ollama is a Client backed by a local Ollama server.
 type Ollama struct {
 	client *api.Client
 	model  string
+	think  Think
 	server []attribute.KeyValue // server.address and server.port
 	ins    instruments
 }
@@ -34,15 +68,18 @@ type Ollama struct {
 // Compile-time check that Ollama satisfies Client.
 var _ Client = (*Ollama)(nil)
 
-// NewOllama builds a client for the given chat model. The server address comes
-// from OLLAMA_HOST, or the default local address when it is unset. Nothing is
-// sent over the network here. Spans and metrics go to the global providers.
-func NewOllama(model string) (*Ollama, error) {
-	return newOllama(envconfig.Host(), http.DefaultClient, model, globalInstruments()), nil
+// NewOllama builds a client for the given chat model; think goes into every
+// request. The server address comes from OLLAMA_HOST, or the default local
+// address when it is unset. Nothing is sent over the network here. Spans and
+// metrics go to the global providers.
+func NewOllama(model string, think Think) (*Ollama, error) {
+	o := newOllama(envconfig.Host(), http.DefaultClient, model, globalInstruments())
+	o.think = think
+	return o, nil
 }
 
 func newOllama(base *url.URL, hc *http.Client, model string, ins instruments) *Ollama {
-	return &Ollama{client: api.NewClient(base, hc), model: model, server: serverAttrs(base), ins: ins}
+	return &Ollama{client: api.NewClient(base, hc), model: model, think: ThinkDefault, server: serverAttrs(base), ins: ins}
 }
 
 // Answer sends the prompt as one user message and returns the model's reply.
@@ -59,8 +96,7 @@ func (o *Ollama) Answer(ctx context.Context, prompt string, schema json.RawMessa
 		Format:   schema,
 		// Temperature 0, as the Ollama docs advise for structured output.
 		Options: map[string]any{"temperature": 0},
-		// Think is left unset (the model's default). Whether to turn it off is
-		// open: it would shorten answers, and its effect on quality is unmeasured.
+		Think:   o.think.request(),
 	}
 
 	base := slices.Concat([]attribute.KeyValue{

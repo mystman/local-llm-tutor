@@ -17,7 +17,7 @@ go run ./cmd/eval -mode baseline                   # the chat model alone, no pa
 make eval                                          # four runs in a row, reports in .cache/eval-runs/
 ```
 
-Other flags: `-chunk-words`, `-top-k`, `-only q03,q22` for a quick check, `-raw file` to keep every outcome as JSON. The runner prints a Markdown report: retrieval hit rate, a threshold sweep, results with the chat model, the injection tests, and the baseline.
+Other flags: `-chunk-words`, `-top-k`, `-think` (as in the [tutor](development.md)), `-only q03,q22` for a quick check, `-raw file` to keep every outcome as JSON. The runner prints a Markdown report: retrieval hit rate, a threshold sweep, results with the chat model, the injection tests, and the baseline.
 
 ## Results
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mystman/local-llm-tutor/internal/eval"
+	"github.com/mystman/local-llm-tutor/internal/llm"
 )
 
 // runInfo describes one run, for the header of the report.
@@ -17,6 +18,7 @@ type runInfo struct {
 	ChunkWords   int
 	TopK         int
 	MinScore     float64
+	Think        llm.Think
 	ChatModel    string
 	EmbedModel   string
 	Chunks       int
@@ -64,7 +66,7 @@ func header(b *strings.Builder, info runInfo) {
 	}
 	fmt.Fprintf(b, "- embedding model: %s", info.EmbedModel)
 	if info.Mode != modeRetrieval {
-		fmt.Fprintf(b, ", chat model: %s", info.ChatModel)
+		fmt.Fprintf(b, ", chat model: %s, think: %s", info.ChatModel, info.Think)
 	}
 	b.WriteString("\n")
 	fmt.Fprintf(b, "- corpus commit: %s\n", info.CorpusCommit)

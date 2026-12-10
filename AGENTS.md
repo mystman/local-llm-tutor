@@ -44,14 +44,14 @@ project, not a product.
 ```
 make ollama                         # setup-ollama.sh: installs Ollama (Homebrew), pulls the two models; the server runs in its own terminal (the script prints the command)
 make corpus                         # fetch-corpus.sh: fetches the Kubebuilder book sources into corpus/kubebuilder
-make run                            # go run ./cmd/tutor; flags: -timeout (60s), -top-k (5), -min-score (0.70)
+make run                            # go run ./cmd/tutor; flags: -timeout (60s), -top-k (5), -min-score (0.70), -think (default, on, off)
 curl -s -X POST localhost:8080/ask -d '{"question":"What is a controller?"}'
 # or open http://127.0.0.1:8080/ in a browser: the web form asks through /jobs
 ```
 
 The eval needs the same two models and the corpus. `-mode retrieval` embeds only and takes about a
 minute; `-mode answer` also calls the chat model and takes minutes; `-mode baseline` asks the chat
-model with no passages. Flags: `-chunk-words`, `-top-k`, `-min-score`, `-only q03,q22`, `-raw file`.
+model with no passages. Flags: `-chunk-words`, `-top-k`, `-min-score`, `-think`, `-only q03,q22`, `-raw file`.
 
 ```
 go run ./cmd/eval -mode retrieval -chunk-words 300

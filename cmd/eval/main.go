@@ -62,6 +62,7 @@ type options struct {
 	indexDir   string
 	raw        string
 	only       string
+	think      llm.Think
 	chunkMin   int
 }
 
@@ -79,7 +80,12 @@ func run() error {
 	flag.StringVar(&o.indexDir, "index-dir", ".cache", "where the eval indexes are saved")
 	flag.StringVar(&o.raw, "raw", "", "also write every outcome as JSON to this file")
 	flag.StringVar(&o.only, "only", "", "run only these question IDs, comma separated (for a quick check)")
+	think := flag.String("think", string(llm.ThinkDefault), "whether the chat model thinks before it answers: default (the model's choice; qwen3 thinks), on or off (answer and baseline mode)")
 	flag.Parse()
+	var err error
+	if o.think, err = llm.ParseThink(*think); err != nil {
+		return fmt.Errorf("-%w", err)
+	}
 	o.chunkMin = retrieval.DefaultOptions.MinWords
 
 	switch {
@@ -141,7 +147,7 @@ func run() error {
 		byID:     byID,
 	}
 	if o.mode != modeRetrieval {
-		chat, err := llm.NewOllama(chatModel)
+		chat, err := llm.NewOllama(chatModel, o.think)
 		if err != nil {
 			return err
 		}
@@ -180,6 +186,7 @@ func run() error {
 		ChunkWords:   o.chunkWords,
 		TopK:         o.topK,
 		MinScore:     o.minScore,
+		Think:        o.think,
 		ChatModel:    chatModel,
 		EmbedModel:   embedModel,
 		Chunks:       len(ix.Chunks),

@@ -4,6 +4,8 @@
 
 `-addr` (default 127.0.0.1:8080, reachable only from this machine), `-timeout` (default 60s, covers search, model call and retry together), `-top-k` (5), `-min-score` (0.70), `-index`, `-src`, `-manifest`. The 0.70 threshold is the value the [eval](eval.md) supports. `-store pg` and `-db` select the [PostgreSQL store](postgres.md).
 
+`-think` sets whether the chat model thinks before it answers: `default` leaves it to the model (`qwen3:8b` thinks), `on` or `off` set it in every request. Ollama counts the thinking tokens in the output tokens, so `off` changes the token counts as well as the answers. The eval takes the same flag and prints it in its report.
+
 `-oidc-issuer`, `-oidc-jwks` and `-oidc-client` turn sign-in on, all three together and only with `-store pg`; the [Kind cluster](kind.md) sets them.
 
 ## Tools
